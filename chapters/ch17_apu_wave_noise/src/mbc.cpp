@@ -1,7 +1,6 @@
 #include "gb/mbc.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <ctime>
 
 #include "gb/cartridge.hpp"

@@ -4,10 +4,9 @@
 // シリアルポート（0xFF01/0xFF02）に出力される "Passed" / "Failed" を
 // 検出して終了するテストランナー。
 //
-// 第 8 章ではまだ System クラスが無い前提で Bus + Cpu を直接組み立てる
-// 擬似コードを示しているが、完成版のアーキテクチャでは gb::System が
-// Bus/Cpu/Ppu/Apu/Timer/Joypad を所有して相互配線する。本ランナーは
-// その完成版 API（System + run_one_frame）に合わせた実装。
+// 第 8 章では System クラスがまだ無かったので、Bus と Cpu を直接組み立てて
+// いた。第 18 章からは gb::System が Bus/Cpu/Ppu/Apu/Timer/Joypad を所有して
+// 配線するので、このランナーは System を作って run_one_frame を回すだけになる。
 //
 // 終了コード:
 //   0 = Passed / 1 = Failed / 2 = タイムアウト / それ以外 = ロード失敗

@@ -152,11 +152,4 @@ void Bus::write8(uint16_t a, uint8_t v) {
   }
 }
 
-// System が HBlank のたびに呼ぶ。1 回で 16 バイトだけ転送し、残り長さ (hdma5_)
-// を 1 つ減らす。画面が描かれていない隙間を使うので、General DMA と違って
-// ゲームの進行を止めずに VRAM を更新できる。
-void Bus::hdma_hblank() {
-  // HDMA は第 23 章で実装する。それまでは何もしない。
-}
-
 }  // namespace gb

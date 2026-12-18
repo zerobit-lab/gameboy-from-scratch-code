@@ -26,7 +26,7 @@ cmake --build build
 | 13 | ch13_ppu_window_sprites | + Window / OBJ（acid2_runner） |
 | 14 | ch14_ppu_timing | STAT 割り込み（エッジ駆動） |
 | 15 | ch15_mbc | MBC1 / MBC2 / MBC3 / MBC5 + ctest |
-| 16 | ch16_apu_pulse | APU 骨組み + 矩形波 |
+| 16 | ch16_apu_pulse | APU 骨組み + 矩形波 + キー入力 |
 | 17 | ch17_apu_wave_noise | Wave / Noise / ミキサ |
 | 18 | ch18_sdl_frontend | System クラス + フロントエンド統合 |
 | 19 | ch19_save_state | セーブステート / バッテリー SRAM |

@@ -35,7 +35,6 @@ void System::run_one_frame() {
     // 2 T-cycle を 1 dot に換算して渡す。
     int pt = cpu_.double_speed() ? t / 2 : t;
     ppu_.step(pt);
-    if (ppu_.take_hblank()) bus_.hdma_hblank();
     apu_.step(pt);
     timer_.step(t);
     if (ppu_.frame_ready()) break;

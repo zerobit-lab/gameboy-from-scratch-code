@@ -23,11 +23,6 @@ class Ppu {
     return r;
   }
   int mode() const { return mode_; }
-  bool take_hblank() {
-    bool r = hblank_flag_;
-    hblank_flag_ = false;
-    return r;
-  }
 
   // CGB モード設定（System から）
   void set_cgb(bool v) { cgb_ = v; }
@@ -83,7 +78,6 @@ class Ppu {
   int mode_ = 2;
   bool frame_ready_ = false;
   bool stat_line_prev_ = false;
-  bool hblank_flag_ = false;
   uint8_t window_line_ = 0;
 
   void enter_mode(int m);

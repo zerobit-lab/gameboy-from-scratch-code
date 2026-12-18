@@ -53,7 +53,6 @@ class Bus {
 
   // ----- CGB -----
   void set_cgb(bool v) { cgb_ = v; }
-  void hdma_hblank();  // HBlank ごとに System が呼ぶ
 
   // 直接アクセス（セーブステート用）
   std::array<uint8_t, 0x8000>& wram() { return wram_; }

@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
   std::string sav = rom_path + ".sav";
   sys.load_battery(sav);
 
-  if (SDL_Init(SDL_INIT_VIDEO | (audio_enable ? SDL_INIT_AUDIO : 0)) != 0) {
+  if (SDL_Init(SDL_INIT_VIDEO) != 0) {
     std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
@@ -46,16 +46,20 @@ int main(int argc, char** argv) {
   SDL_Texture* tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888,
                                        SDL_TEXTUREACCESS_STREAMING, W, H);
 
+  // 音声は開けなくても止まらず、音なしで動かす (第 16 章と同じ)
   SDL_AudioDeviceID dev = 0;
-  if (audio_enable) {
+  if (audio_enable && SDL_InitSubSystem(SDL_INIT_AUDIO) == 0) {
     SDL_AudioSpec want{}, got{};
     want.freq = 48000;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
     want.samples = 1024;
     dev = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
-    if (dev) SDL_PauseAudioDevice(dev, 0);
   }
+  if (dev)
+    SDL_PauseAudioDevice(dev, 0);
+  else if (audio_enable)
+    std::fprintf(stderr, "audio: %s\n", SDL_GetError());
 
   // PC のキーを Game Boy の 8 ボタンへ割り当てる。押した / 離したの両方を
   // Joypad へ伝えるので、down フラグ 1 つで KEYDOWN と KEYUP を兼ねる。
@@ -111,9 +115,11 @@ int main(int argc, char** argv) {
     // 速度合わせは音に任せる。サウンドカードは 48000 サンプル/秒を淡々と
     // 消費するので、キューが溜まりすぎたら待つ——それだけで実機の 59.7fps に
     // 揃う。画面側でタイマを刻むより、音が途切れないぶん結果がいい。
+    // 音を出さないとき (--no-audio など) も、APU の中に溜まり続けないよう
+    // サンプルは受け取って捨てる。
+    int16_t buf[4096];
+    int frames = sys.apu().pull_samples(buf, 2048);
     if (dev) {
-      int16_t buf[4096];
-      int frames = sys.apu().pull_samples(buf, 2048);
       if (frames > 0) SDL_QueueAudio(dev, buf, frames * 2 * sizeof(int16_t));
       while (SDL_GetQueuedAudioSize(dev) > 4096 * 4) SDL_Delay(1);
     } else {

@@ -10,6 +10,7 @@
 #include "gb/cpu.hpp"
 #include "gb/joypad.hpp"
 #include "gb/ppu.hpp"
+#include "gb/system.hpp"
 #include "gb/timer.hpp"
 
 namespace {
@@ -130,6 +131,146 @@ int main() {
   ppu.step(456);
   check(ppu.framebuffer()[gb::Ppu::W * 2] == kBlack,
         "ch12: $8800 方式でタイル番号 $80 が $8800 のタイルを指す");
+
+  // ---- 第13章: Window と OBJ ----
+  // LY は 3。Window のマップは $9C00 にして、BG のマップ ($9800) と区別する
+  bus.write8(0x9C00, 0x02);  // Window のマップの左上にタイル 2 を置く
+  bus.write8(0x8020, 0xFF);  // タイル 2 ($8020) の行 0: 全ピクセル色番号 3
+  bus.write8(0x8021, 0xFF);
+  bus.write8(0x8022, 0xFF);  // タイル 2 の行 1: 全ピクセル色番号 1
+  bus.write8(0x8023, 0x00);
+  bus.write8(0x8026, 0x00);  // タイル 2 の行 3: 全ピクセル色番号 2
+  bus.write8(0x8027, 0xFF);
+  bus.write8(0xFF4A, 0);  // WY = 0
+  bus.write8(0xFF4B, 7);  // WX = 7 (画面の左端)
+  bus.write8(0xFF40, 0xF1);  // LCD ON / Window マップ $9C00 / Window ON
+  ppu.step(456);  // 3 行目を描く
+  check(ppu.framebuffer()[gb::Ppu::W * 3] == kBlack,
+        "ch13: 初めて Window を描く行には Window の行 0 が映る");
+  bus.write8(0xFF40, 0xD1);  // 4 行目は Window OFF
+  ppu.step(456);
+  bus.write8(0xFF40, 0xF1);  // 5 行目で Window ON に戻す
+  ppu.step(456);
+  check(ppu.framebuffer()[gb::Ppu::W * 5] == kLight,
+        "ch13: Window を消した行では行カウンタが進まず、続きの行 1 が映る");
+  // OBJ 0 を 6 行目の左端に置く。タイル 3 の行 0・1 は左端の 1 ピクセルだけ
+  // 色番号 0 (透明) で、残りは色番号 1
+  bus.write8(0x8030, 0x7F);  // タイル 3 ($8030) の行 0
+  bus.write8(0x8031, 0x00);
+  bus.write8(0x8032, 0x7F);  // タイル 3 の行 1
+  bus.write8(0x8033, 0x00);
+  bus.write8(0xFE00, 6 + 16);  // OBJ 0 の Y (画面の 6 行目)
+  bus.write8(0xFE01, 0 + 8);  // X (画面の左端)
+  bus.write8(0xFE02, 0x03);  // タイル 3
+  bus.write8(0xFE03, 0x00);  // 属性: bit7 = 0 / OBP0
+  // OBP0: 色番号 0 → 黒、1 → 薄。透明にし忘れると左端に黒が出る
+  bus.write8(0xFF48, 0xE7);
+  bus.write8(0xFF40, 0xF3);  // さらに OBJ ON
+  ppu.step(456);  // 6 行目。Window は行 2 (全ピクセル色番号 0) を描く
+  {
+    const uint32_t* row = ppu.framebuffer() + gb::Ppu::W * 6;
+    check(row[0] == kWhite && row[1] == kLight,
+          "ch13: OBJ の色番号 0 は透明で、下の Window が見える");
+  }
+  bus.write8(0xFE03, 0x80);  // 属性 bit7 = 1: 色番号 1-3 の BG/Window の後ろへ
+  ppu.step(456);  // 7 行目。Window は行 3 (全ピクセル色番号 2) を描く
+  check(ppu.framebuffer()[gb::Ppu::W * 7 + 1] == kDark,
+        "ch13: 属性 bit7 の OBJ は色番号 1-3 の Window の後ろに隠れる");
+
+  // ---- 第14章: STAT 割り込み ----
+  // LY は 8。LYC 一致 (bit6) と HBlank (bit3) の 2 つを割り込み源にする
+  bus.write8(0xFF45, 9);  // LYC = 9
+  bus.write8(0xFF41, 0x48);  // STAT: LYC 一致と HBlank で割り込み
+  ppu.step(456);  // 8 行目を進める。LY が 9 になり、LYC と一致する
+  bus.write8(0xFF0F, 0x00);  // ここまでの割り込み要求を消す
+  ppu.step(456);  // 9 行目: LYC 一致が続いたまま HBlank に入る
+  check((bus.read8(0xFF0F) & 0x02) == 0,
+        "ch14: STAT 線が High のまま HBlank に入っても割り込みは出ない");
+  ppu.step(456);  // 10 行目: LYC とは不一致。HBlank で線が立ち上がる
+  check((bus.read8(0xFF0F) & 0x02) != 0,
+        "ch14: STAT 線が Low から High に変わると割り込みが出る");
+
+  // ---- 第15章: MBC ----
+  // 128KiB (16KiB × 8 バンク) の合成 ROM。各バンクの先頭にバンク番号を書いておく
+  {
+    std::vector<uint8_t> rom(8 * 0x4000, 0x00);
+    for (int b = 0; b < 8; ++b) rom[b * 0x4000] = uint8_t(b);
+    rom[0x0148] = 0x02;  // ROM サイズ: 128KiB
+    rom[0x0147] = 0x01;  // カートリッジ種別: MBC1
+    auto mbc1_cart = gb::Cartridge::from_bytes(rom);
+    gb::Bus mbc1_bus(mbc1_cart);
+    mbc1_bus.write8(0x2000, 0x02);  // ROM バンク番号 = 2
+    check(mbc1_bus.read8(0x4000) == 2,
+          "ch15: MBC1 で $2000 に 2 を書くと $4000 にバンク 2 が見える");
+    mbc1_bus.write8(0x2000, 0x00);  // ROM バンク番号 = 0
+    check(mbc1_bus.read8(0x4000) == 1,
+          "ch15: MBC1 でバンク 0 を指定するとバンク 1 に読み替わる");
+    rom[0x0147] = 0x19;  // カートリッジ種別: MBC5
+    auto mbc5_cart = gb::Cartridge::from_bytes(rom);
+    gb::Bus mbc5_bus(mbc5_cart);
+    mbc5_bus.write8(0x2000, 0x00);  // ROM バンク番号 = 0
+    check(mbc5_bus.read8(0x4000) == 0,
+          "ch15: MBC5 ではバンク 0 を指定するとバンク 0 がそのまま見える");
+  }
+
+  // ---- 第19章: バッテリーセーブ ----
+  // 電池付きの合成 ROM で、SRAM の中身が .sav を通して次の起動に残るかを見る
+  {
+    auto rom = make_test_rom();
+    rom[0x0147] = 0x03;  // カートリッジ種別: MBC1+RAM+BATTERY
+    rom[0x0149] = 0x02;  // RAM サイズ: 8KiB
+    const char* sav = "selftest_battery.sav";
+    {
+      gb::System sys1(gb::Cartridge::from_bytes(rom));
+      sys1.bus().write8(0x0000, 0x0A);  // RAM を有効にする
+      sys1.bus().write8(0xA000, 0x5A);  // SRAM の先頭に書く
+      sys1.save_battery(sav);
+    }
+    gb::System sys2(gb::Cartridge::from_bytes(rom));  // 電源を入れ直す
+    sys2.load_battery(sav);
+    sys2.bus().write8(0x0000, 0x0A);
+    check(sys2.bus().read8(0xA000) == 0x5A,
+          "ch19: save_battery で保存した SRAM が load_battery で戻る");
+    std::remove(sav);
+  }
+
+  // ---- 第21章: CGB の検出とダブルスピード ----
+  gb::Cpu cgb_cpu(bus);  // CGB モードの CPU を別に用意する
+  cgb_cpu.set_cgb(true);
+  cgb_cpu.reset();
+  check(cgb_cpu.save_state().a == 0x11,
+        "ch21: CGB モードの reset() 直後の A が $11");
+  // WRAM に STOP (10 00) を置き、PC をそこへ向けてから実行する
+  bus.write8(0xC100, 0x10);
+  bus.write8(0xC101, 0x00);
+  {
+    auto s = cgb_cpu.save_state();
+    s.pc = 0xC100;
+    cgb_cpu.load_state(s);
+  }
+  cgb_cpu.write_key1(0x01);  // KEY1 bit0: 次の STOP で速度を切り替える
+  cgb_cpu.step();
+  check(cgb_cpu.double_speed() && (cgb_cpu.read_key1() & 0x81) == 0x80,
+        "ch21: KEY1 bit0 を立てて STOP を実行すると倍速になり、予約は消える");
+
+  // ---- 第22章: カラーパレットと VRAM バンク ----
+  gb::Ppu cgb_ppu(cpu);  // CGB モードの PPU を別に用意する
+  cgb_ppu.set_cgb(true);
+  cgb_ppu.write_reg(0xFF68, 0x80);  // BCPS: 0 番地から、自動加算あり
+  cgb_ppu.write_reg(0xFF69, 0x1F);  // パレット 0 の色 0 の下位バイト
+  cgb_ppu.write_reg(0xFF69, 0x7C);  // 同じ色の上位バイト
+  check(cgb_ppu.read_reg(0xFF68) == 0x82,
+        "ch22: BCPS の bit7 を立てると BCPD に書くたびに番地が進む");
+  cgb_ppu.write_reg(0xFF68, 0x00);  // 番地を 0 に戻す
+  check(cgb_ppu.read_reg(0xFF69) == 0x1F,
+        "ch22: BCPD に書いた値が BCPD から読み戻せる");
+  cgb_ppu.write_reg(0xFF4F, 1);  // VBK: バンク 1
+  cgb_ppu.write_vram(0x8000, 0xAB);
+  cgb_ppu.write_reg(0xFF4F, 0);  // VBK: バンク 0
+  bool bank0_untouched = cgb_ppu.read_vram(0x8000) == 0x00;
+  cgb_ppu.write_reg(0xFF4F, 1);
+  check(bank0_untouched && cgb_ppu.read_vram(0x8000) == 0xAB,
+        "ch22: VRAM バンク 1 に書いた値はバンク 1 にだけ入る");
 
   std::printf("\n%s (%d/%d PASS)\n", g_fail == 0 ? "ALL PASS" : "FAILED",
               g_total - g_fail, g_total);

@@ -16,10 +16,12 @@ class Cpu {
 
   void request_interrupt(int bit);
 
+  // CGB モード設定（System から）
+  void set_cgb(bool v) { cgb_ = v; }
+
   // ----- CGB ダブルスピード -----
   // KEY1 ($FF4D) の bit0 に 1 を書いてから STOP を実行すると CPU が 2 倍速に
   // なる。切替が起きるのは STOP のときだけなので、ここでは予約を受け取る。
-  void set_cgb(bool v) { cgb_ = v; }
   bool double_speed() const { return speed_; }
   uint8_t read_key1() const {
     return uint8_t(0x7E | (speed_ ? 0x80 : 0) | (key1_armed_ ? 0x01 : 0));
@@ -49,8 +51,9 @@ class Cpu {
   bool ime_pending_ = false;
   bool halt_bug_ = false;
 
+  // CGB モードか (System が set_cgb で設定する)
+  bool cgb_ = false;
   // CGB ダブルスピード
-  bool cgb_ = false;  // CGB モードか
   bool speed_ = false;  // 現在倍速か (KEY1 bit7)
   bool key1_armed_ = false;  // 次の STOP で切替る (KEY1 bit0)
 
