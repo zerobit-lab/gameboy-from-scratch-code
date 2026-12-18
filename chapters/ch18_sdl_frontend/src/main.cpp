@@ -1,4 +1,4 @@
-// 完成版 main — Tetris / Super Mario Land を音つきで動かす
+// 完成版 main — ゲームを音つき・キー操作つきで動かす
 #include <SDL2/SDL.h>
 
 #include <cstdio>

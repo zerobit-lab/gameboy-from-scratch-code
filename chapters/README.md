@@ -30,7 +30,7 @@ cmake --build build
 | 17 | ch17_apu_wave_noise | Wave / Noise / ミキサ |
 | 18 | ch18_sdl_frontend | System クラス + フロントエンド統合 |
 | 19 | ch19_save_state | セーブステート / バッテリー SRAM |
-| 20 | ch20_run_games | DMG の完成形（Tetris / Super Mario Land） |
+| 20 | ch20_run_games | DMG の完成形（無料のゲーム Libbet / 144p Test Suite が動く） |
 | 21 | ch21_cgb_speed | CGB の検出とダブルスピード |
 | 22 | ch22_cgb_palette | カラーパレット・VRAM / WRAM バンク |
 | 23 | ch23_cgb_dma | HDMA・CGB の優先度（最終形） |

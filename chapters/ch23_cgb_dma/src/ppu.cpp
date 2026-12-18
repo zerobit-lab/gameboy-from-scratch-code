@@ -277,9 +277,9 @@ void Ppu::render_scanline_cgb() {
     }
   }
 
-  // Window
+  // Window（BG と同じく、CGB では LCDC bit0 に関係なく bit5 だけで表示が決まる）
   bool wnd_drawn = false;
-  if ((lcdc_ & 0x21) == 0x21 && wy_ <= ly_ && wx_ <= 166) {
+  if ((lcdc_ & 0x20) && wy_ <= ly_ && wx_ <= 166) {
     uint16_t map_base = (lcdc_ & 0x40) ? 0x9C00 : 0x9800;
     bool unsigned_addr = lcdc_ & 0x10;
     int y = window_line_;
