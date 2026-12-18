@@ -1,0 +1,68 @@
+#pragma once
+#include <array>
+#include <cstdint>
+
+namespace gb {
+
+class Cpu;
+
+// PPU は「1 dot ずつ進む状態機械」。1 ライン 456 dot を Mode2 (OAM 探索 80)
+// → Mode3 (描画 172) → Mode0 (HBlank 残り) と進み、それを 144 行くり返して
+// から Mode1 (VBlank) に 10 行ぶん留まる。合計 154 行 × 456 = 70224 dot が
+// 1 フレームで、これが秒 59.7 回まわると画面になる。
+class Ppu {
+ public:
+  static constexpr int W = 160, H = 144;
+
+  explicit Ppu(Cpu& cpu) : cpu_(cpu) {}
+
+  void step(int t);
+  bool frame_ready() {
+    bool r = frame_ready_;
+    frame_ready_ = false;
+    return r;
+  }
+  int mode() const { return mode_; }
+
+  const uint32_t* framebuffer() const { return fb_.data(); }
+
+  // VRAM は CGB で 2 バンク（$FF4F VBK で選択）
+  uint8_t read_vram(uint16_t a) const { return vram_[a - 0x8000]; }
+  void write_vram(uint16_t a, uint8_t v) { vram_[a - 0x8000] = v; }
+  uint8_t read_oam(uint16_t a) const { return oam_[a - 0xFE00]; }
+  void write_oam(uint16_t a, uint8_t v) { oam_[a - 0xFE00] = v; }
+
+  uint8_t read_reg(uint16_t a);
+  void write_reg(uint16_t a, uint8_t v);
+
+ private:
+  Cpu& cpu_;
+
+  std::array<uint8_t, 0x4000> vram_{};  // 2 バンク × 8KiB
+  std::array<uint8_t, 0xA0> oam_{};
+  std::array<uint32_t, W * H> fb_{};
+
+  // LCDC ($FF40) のビット割り当て: bit7 LCD ON / bit6 Window のマップ選択 /
+  // bit5 Window 表示 / bit4 タイルデータの並び / bit3 BG のマップ選択 /
+  // bit2 OBJ サイズ (8x8 か 8x16) / bit1 OBJ 表示 / bit0 BG 表示。
+  // 描画コードの 0x01 や 0x10 といったマスクは、すべてこの表を引いている。
+  //
+  // STAT ($FF41): bit6 LYC 一致で割り込み / bit5,4,3 Mode2,1,0 で割り込み /
+  // bit2 LYC 一致フラグ / bit1-0 現在のモード。第 14 章の STAT 線は、この
+  // 上位ビットと現在の状態を突き合わせて作る。
+  uint8_t lcdc_ = 0x91, stat_ = 0x80;
+  uint8_t scy_ = 0, scx_ = 0;
+  uint8_t ly_ = 0, lyc_ = 0;
+  uint8_t bgp_ = 0xFC, obp0_ = 0xFF, obp1_ = 0xFF;
+  uint8_t wy_ = 0, wx_ = 0;
+
+  int dot_ = 0;
+  int mode_ = 2;
+  bool frame_ready_ = false;
+
+  void enter_mode(int m);
+  void render_scanline();
+  void check_lyc();
+};
+
+}  // namespace gb

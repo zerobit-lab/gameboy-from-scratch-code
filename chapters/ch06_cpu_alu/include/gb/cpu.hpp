@@ -1,0 +1,105 @@
+#pragma once
+#include <cstdint>
+
+namespace gb {
+
+class Bus;
+
+// SM83 CPU コア。8bit レジスタ A/F/B/C/D/E/H/L と 16bit の SP/PC を持ち、
+// メモリアクセスはすべて Bus 経由で行う (そのため Bus& を保持する)。命令の
+// 実装だけは数が多いので、execute()/execute_cb() は cpu_table.cpp に分けた。
+class Cpu {
+ public:
+  explicit Cpu(Bus& bus) : bus_(bus) {}
+  void reset();
+  int step();  // 1 命令実行し、消費した T-cycle を返す
+
+  void request_interrupt(int bit);
+
+  // セーブステート用。CPU の状態はこの構造体がすべてで、ここに無いものは復元
+  // しなくてよい (第 19 章の System がこれをファイルへ書き出す)。
+  struct State {
+    uint8_t a, f, b, c, d, e, h, l;
+    uint16_t sp, pc;
+    bool ime, halted, ime_pending, halt_bug;
+  };
+  State save_state() const;
+  void load_state(const State& s);
+
+ private:
+  Bus& bus_;
+
+  // レジスタ実体。SM83 は 8bit レジスタを 2 本ずつ組にして 16bit としても使う
+  // ので、実体は 8bit で持ち、bc()/de()/hl()/af() で組にして読み書きする。
+  uint8_t a_ = 0, f_ = 0, b_ = 0, c_ = 0, d_ = 0, e_ = 0, h_ = 0, l_ = 0;
+  uint16_t sp_ = 0, pc_ = 0;
+  bool ime_ = false, halted_ = false;
+  // EI は 1 命令遅れて効き、HALT には実機バグがある。その 2 つを再現するため
+  // の予約フラグで、第 4 章の時点ではまだ立つことがない (第 9 章で使う)。
+  bool ime_pending_ = false;
+  bool halt_bug_ = false;
+
+  // F レジスタのビット位置。Z=結果が 0、N=直前が減算 (DAA が見る)、
+  // H=下位 4bit からの繰り上がり、C=8bit からの繰り上がり。F の下位 4bit は
+  // 物理的に存在せず、常に 0 として読める。
+  enum FlagBit : uint8_t { FZ = 0x80, FN = 0x40, FH = 0x20, FC = 0x10 };
+  bool flag(uint8_t m) const { return (f_ & m) != 0; }
+  void set_flag(uint8_t m, bool v) { f_ = uint8_t(v ? (f_ | m) : (f_ & ~m)); }
+  void set_flags(bool z, bool n, bool h, bool c) {
+    f_ = uint8_t((z ? FZ : 0) | (n ? FN : 0) | (h ? FH : 0) | (c ? FC : 0));
+  }
+
+  // レジスタペアは名前の先の文字が上位バイト (BC なら B が上位)。メモリ上の
+  // 並びがリトルエンディアンなのとは逆向きなので、混同しやすい。
+  uint16_t bc() const { return uint16_t(b_) << 8 | c_; }
+  uint16_t de() const { return uint16_t(d_) << 8 | e_; }
+  uint16_t hl() const { return uint16_t(h_) << 8 | l_; }
+  uint16_t af() const { return uint16_t(a_) << 8 | f_; }
+  void set_bc(uint16_t v) {
+    b_ = uint8_t(v >> 8);
+    c_ = uint8_t(v);
+  }
+  void set_de(uint16_t v) {
+    d_ = uint8_t(v >> 8);
+    e_ = uint8_t(v);
+  }
+  void set_hl(uint16_t v) {
+    h_ = uint8_t(v >> 8);
+    l_ = uint8_t(v);
+  }
+  void set_af(uint16_t v) {
+    a_ = uint8_t(v >> 8);
+    f_ = uint8_t(v) & 0xF0;  // POP AF で何が来ても下位 4bit は 0 に落とす
+  }
+
+  uint8_t fetch8();  // PC の指すバイトを読んで PC を 1 進める
+  uint16_t fetch16();  // 2 バイト読む (下位が先)
+  int execute(uint8_t op);
+  int service_interrupt();
+
+  // opcode の 3bit (0=B 1=C 2=D 3=E 4=H 5=L 6=(HL) 7=A) が指すレジスタを
+  // 読み書きする。6 番だけはレジスタではなく HL の指すメモリになる。
+  uint8_t read_r8(int idx);
+  void write_r8(int idx, uint8_t v);
+
+  void push16(uint16_t v);
+  uint16_t pop16();
+  bool cc(int idx) const;
+
+  // 8bit ALU。ADD と ADC、SUB と SBC は with_carry で 1 本にまとめ、CP は
+  // 「結果を捨てる SUB」なので only_compare でまとめてある。
+  void alu_add(uint8_t v, bool with_carry);
+  void alu_sub(uint8_t v, bool with_carry, bool only_compare);
+  void alu_and(uint8_t v);
+  void alu_xor(uint8_t v);
+  void alu_or(uint8_t v);
+  void alu_cp(uint8_t v) { alu_sub(v, false, true); }
+
+  // フラグの扱いが例外的な 4 つ。INC/DEC は C を、ADD HL は Z を変えない。
+  uint8_t inc8(uint8_t v);
+  uint8_t dec8(uint8_t v);
+  void add_hl(uint16_t v);
+  void add_sp_r8();
+};
+
+}  // namespace gb

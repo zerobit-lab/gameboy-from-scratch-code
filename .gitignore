@@ -1,0 +1,8 @@
+build/
+*.sav
+*.gb
+*.gbc
+tests/roms/
+roms/
+.DS_Store
+.cache/
