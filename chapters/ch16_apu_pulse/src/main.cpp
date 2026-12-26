@@ -64,9 +64,9 @@ int main(int argc, char** argv) {
 
   // PC のキーを Game Boy の 8 ボタンへ割り当てる。押した / 離したの両方を
   // Joypad へ伝えるので、down フラグ 1 つで KEYDOWN と KEYUP を兼ねる。
-  auto map_key = [&](SDL_Keycode k, bool down) {
+  auto map_key = [&](SDL_Keycode key, bool down) {
     using B = gb::Joypad::Button;
-    switch (k) {
+    switch (key) {
       case SDLK_RIGHT:
         joypad.set_button(B::Right, down);
         break;
@@ -112,10 +112,10 @@ int main(int argc, char** argv) {
     }
 
     while (!ppu.frame_ready()) {
-      int t = cpu.step();
-      ppu.step(t);
-      apu.step(t);
-      timer.step(t);
+      int cycles = cpu.step();
+      ppu.step(cycles);
+      apu.step(cycles);
+      timer.step(cycles);
     }
 
     // 1 フレームぶんのサンプルを受け取る。音を出せないときも、APU の中に

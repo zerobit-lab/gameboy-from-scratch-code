@@ -53,15 +53,15 @@ int main(int argc, char** argv) {
   // 参照（color_id 0..3 が W*H 個並んだ生バイナリ）を読む。
   std::vector<unsigned char> ref(N);
   {
-    std::ifstream f(argv[2], std::ios::binary);
-    if (!f) {
+    std::ifstream file(argv[2], std::ios::binary);
+    if (!file) {
       std::fprintf(stderr, "reference open failed: %s\n", argv[2]);
       return 3;
     }
-    f.read(reinterpret_cast<char*>(ref.data()), N);
-    if (f.gcount() != N) {
+    file.read(reinterpret_cast<char*>(ref.data()), N);
+    if (file.gcount() != N) {
       std::fprintf(stderr, "reference size mismatch: got %ld, want %d\n",
-                   static_cast<long>(f.gcount()), N);
+                   static_cast<long>(file.gcount()), N);
       return 3;
     }
   }
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
   }
 
   gb::System sys(std::move(cart));
-  // dmg-acid2 は数フレームで安定描画に達する。余裕をもって回す。
+  // dmg-acid2 は数フレームで描画が終わる。余裕をもって多めに実行する。
   for (int i = 0; i < 200; ++i) sys.run_one_frame();
 
   const uint32_t* fb = sys.framebuffer();

@@ -31,8 +31,8 @@ class System {
 
   const uint32_t* framebuffer() const { return ppu_.framebuffer(); }
 
-  void load_battery(const std::string& path);
-  void save_battery(const std::string& path) const;
+  void load_sram(const std::string& path);
+  void save_sram(const std::string& path) const;
 
  private:
   // 宣言順がそのまま構築順で、この並びが依存関係の順序になっている

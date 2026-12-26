@@ -9,7 +9,7 @@ namespace gb {
 // (DMG なら 0x01、CGB なら 0x11) で本体を見分ける ROM もある。
 void Cpu::reset() {
   a_ = 0x01;
-  f_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
+  flags_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
   b_ = 0x00;
   c_ = 0x13;
   d_ = 0x00;
@@ -24,17 +24,17 @@ void Cpu::reset() {
   halt_bug_ = false;
 }
 
-// CPU がオペコードやオペランドを 1 バイト読む唯一の入口。読んだら PC を
-// 1 進める——のが普通だが、halt バグのときだけ 1 回進めない (第 9 章)。
+// CPU がオペコードやオペランドを 1 バイト読むときに必ず使う関数。普通は読んだら
+// PC を 1 進めるが、halt バグのときだけ 1 回進めない (第 9 章)。
 uint8_t Cpu::fetch8() {
-  uint8_t v = bus_.read8(pc_);
+  uint8_t value = bus_.read8(pc_);
   if (halt_bug_) {
     halt_bug_ = false;
   }  // halt バグ: PC を進めない
   else {
     ++pc_;
   }
-  return v;
+  return value;
 }
 uint16_t Cpu::fetch16() {
   uint16_t lo = fetch8();  // リトルエンディアン: 下位が先
@@ -44,106 +44,94 @@ uint16_t Cpu::fetch16() {
 
 // スタックは $FFFE から下へ伸びる。push は先に SP を 2 減らしてから 16bit を
 // 書き、pop はその逆順。バイトの並べ方は write16/read16 側で処理する。
-void Cpu::push16(uint16_t v) {
+void Cpu::push16(uint16_t value) {
   sp_ -= 2;  // スタックは下位アドレスへ伸びる
-  bus_.write16(sp_, v);
+  bus_.write16(sp_, value);
 }
 uint16_t Cpu::pop16() {
-  uint16_t v = bus_.read16(sp_);
+  uint16_t value = bus_.read16(sp_);
   sp_ += 2;
-  return v;
+  return value;
 }
 
-// 条件番号 0-3 は opcode の bit4-3 そのもの。JR/JP/CALL/RET の条件付き版が
-// この 1 本を共有するので、条件分岐の実装は各命令では 1 行で済む。
-bool Cpu::cc(int idx) const {
-  switch (idx & 3) {
-    case 0:
-      return !flag(FZ);  // NZ
-    case 1:
-      return flag(FZ);  // Z
-    case 2:
-      return !flag(FC);  // NC
-    case 3:
-      return flag(FC);  // C
-  }
-  return false;
-}
-
-// opcode の sss / ddd (3bit) から実レジスタへの対応表。6 番だけがレジスタで
-// はなく「HL の指すメモリ」で、その面倒をこの 2 関数に閉じ込めたおかげで、
+// opcode の sss / ddd (3bit) から実レジスタへの対応表。6 番だけが
+// レジスタではなく「HL の指すメモリ」で、その処理もこの 2 関数に入れたので、
 // cpu_table.cpp の LD r,r' と ALU r が範囲 if だけで書ける。
-uint8_t Cpu::read_r8(int i) {
-  switch (i & 7) {
-    case 0:
+constexpr int REG_B = 0, REG_C = 1, REG_D = 2, REG_E = 3;
+constexpr int REG_H = 4, REG_L = 5, REG_MEM_HL = 6, REG_A = 7;
+
+uint8_t Cpu::read_r8(int reg) {
+  switch (reg & 7) {
+    case REG_B:
       return b_;
-    case 1:
+    case REG_C:
       return c_;
-    case 2:
+    case REG_D:
       return d_;
-    case 3:
+    case REG_E:
       return e_;
-    case 4:
+    case REG_H:
       return h_;
-    case 5:
+    case REG_L:
       return l_;
-    case 6:
+    case REG_MEM_HL:
       return bus_.read8(hl());  // 6 番は (HL): メモリ間接
-    case 7:
+    case REG_A:
       return a_;
   }
   return 0;
 }
-void Cpu::write_r8(int i, uint8_t v) {
-  switch (i & 7) {
-    case 0:
-      b_ = v;
+void Cpu::write_r8(int reg, uint8_t value) {
+  switch (reg & 7) {
+    case REG_B:
+      b_ = value;
       break;
-    case 1:
-      c_ = v;
+    case REG_C:
+      c_ = value;
       break;
-    case 2:
-      d_ = v;
+    case REG_D:
+      d_ = value;
       break;
-    case 3:
-      e_ = v;
+    case REG_E:
+      e_ = value;
       break;
-    case 4:
-      h_ = v;
+    case REG_H:
+      h_ = value;
       break;
-    case 5:
-      l_ = v;
+    case REG_L:
+      l_ = value;
       break;
-    case 6:
-      bus_.write8(hl(), v);
+    case REG_MEM_HL:
+      bus_.write8(hl(), value);
       break;  // 6 番は (HL): メモリ間接
-    case 7:
-      a_ = v;
+    case REG_A:
+      a_ = value;
       break;
   }
 }
 
-// セーブステート用。CPU の状態はレジスタと 4 つの内部フラグだけなので、素朴な
-// 構造体へ丸ごと出し入れできる。第 19 章で System がこれをファイルへ書き出す。
+// CPU の状態はレジスタと 4 つの内部フラグだけなので、値を並べただけの構造体で
+// 出し入れできる。selftest が値を調べたり、好きな番地から実行を始めたりするのに
+// 使う。
 Cpu::State Cpu::save_state() const {
-  return {a_, f_,  b_,  c_,   d_,      e_,           h_,
-          l_, sp_, pc_, ime_, halted_, ime_pending_, halt_bug_};
+  return {a_, flags_, b_,  c_,   d_,      e_,           h_,
+          l_, sp_,    pc_, ime_, halted_, ime_pending_, halt_bug_};
 }
-void Cpu::load_state(const State& s) {
-  a_ = s.a;
-  f_ = s.f;
-  b_ = s.b;
-  c_ = s.c;
-  d_ = s.d;
-  e_ = s.e;
-  h_ = s.h;
-  l_ = s.l;
-  sp_ = s.sp;
-  pc_ = s.pc;
-  ime_ = s.ime;
-  halted_ = s.halted;
-  ime_pending_ = s.ime_pending;
-  halt_bug_ = s.halt_bug;
+void Cpu::load_state(const State& state) {
+  a_ = state.a;
+  flags_ = state.f;
+  b_ = state.b;
+  c_ = state.c;
+  d_ = state.d;
+  e_ = state.e;
+  h_ = state.h;
+  l_ = state.l;
+  sp_ = state.sp;
+  pc_ = state.pc;
+  ime_ = state.ime;
+  halted_ = state.halted;
+  ime_pending_ = state.ime_pending;
+  halt_bug_ = state.halt_bug;
 }
 
 int Cpu::service_interrupt() {
@@ -151,22 +139,25 @@ int Cpu::service_interrupt() {
   return 0;
 }
 
-// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの戻り値の
-// ぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の時間の
-// 基準になる。順番にも意味があり、割り込みの受付は命令の切れ目 = ここだけ。
+// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの
+// 戻り値のぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の
+// 時間の基準になる。順番にも意味があり、割り込みを受け付けるのは命令と命令の
+// 間だけ。
 int Cpu::step() {
-  if (ime_pending_) {
-    ime_pending_ = false;
-    ime_ = true;
-  }  // EI は 1 命令遅れて効く
-
-  int t = service_interrupt();
-  if (t) return t;
+  int cycles = service_interrupt();
+  if (cycles) return cycles;
 
   if (halted_) return 4;  // HALT 中は時間だけ進める
 
+  bool after_ei = ime_pending_;  // 直前の命令が EI だったか
   uint8_t op = fetch8();
-  return execute(op);
+  cycles = execute(op);
+  // EI は次の 1 命令が終わってから効く。その命令が DI なら予約は消えている
+  if (after_ei && ime_pending_) {
+    ime_pending_ = false;
+    ime_ = true;
+  }
+  return cycles;
 }
 
 }  // namespace gb

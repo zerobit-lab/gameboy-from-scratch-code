@@ -9,38 +9,36 @@ class Cpu;
 // PPU は「1 dot ずつ進む状態機械」。1 ライン 456 dot を Mode2 (OAM 探索 80)
 // → Mode3 (描画 172) → Mode0 (HBlank 残り) と進み、それを 144 行くり返して
 // から Mode1 (VBlank) に 10 行ぶん留まる。合計 154 行 × 456 = 70224 dot が
-// 1 フレームで、これが秒 59.7 回まわると画面になる。
+// 1 フレームで、これを 1 秒に 59.7 回くり返す。
 class Ppu {
  public:
   static constexpr int W = 160, H = 144;
 
   explicit Ppu(Cpu& cpu) : cpu_(cpu) {}
 
-  void step(int t);
+  void step(int cycles);
   bool frame_ready() {
-    bool r = frame_ready_;
+    bool ready = frame_ready_;
     frame_ready_ = false;
-    return r;
+    return ready;
   }
   int mode() const { return mode_; }
 
   // CGB モード設定（System から）
-  void set_cgb(bool v) { cgb_ = v; }
+  void set_cgb(bool cgb) { cgb_ = cgb; }
 
   const uint32_t* framebuffer() const { return fb_.data(); }
 
   // VRAM は CGB で 2 バンク（$FF4F VBK で選択）
-  uint8_t read_vram(uint16_t a) const { return vram_[a - 0x8000]; }
-  void write_vram(uint16_t a, uint8_t v) { vram_[a - 0x8000] = v; }
-  uint8_t read_oam(uint16_t a) const { return oam_[a - 0xFE00]; }
-  void write_oam(uint16_t a, uint8_t v) { oam_[a - 0xFE00] = v; }
+  uint8_t read_vram(uint16_t addr) const { return vram_[addr - 0x8000]; }
+  void write_vram(uint16_t addr, uint8_t value) {
+    vram_[addr - 0x8000] = value;
+  }
+  uint8_t read_oam(uint16_t addr) const { return oam_[addr - 0xFE00]; }
+  void write_oam(uint16_t addr, uint8_t value) { oam_[addr - 0xFE00] = value; }
 
-  uint8_t read_reg(uint16_t a);
-  void write_reg(uint16_t a, uint8_t v);
-
-  // セーブステート用にメンバを公開
-  std::array<uint8_t, 0x4000>& vram() { return vram_; }
-  std::array<uint8_t, 0xA0>& oam() { return oam_; }
+  uint8_t read_reg(uint16_t addr);
+  void write_reg(uint16_t addr, uint8_t value);
 
  private:
   Cpu& cpu_;
@@ -67,12 +65,14 @@ class Ppu {
   bool cgb_ = false;
 
   int dot_ = 0;
+  int off_dots_ = 0;  // LCD が消えてから数えた dot
   int mode_ = 2;
   bool frame_ready_ = false;
   bool stat_line_prev_ = false;
   uint8_t window_line_ = 0;
+  bool wy_reached_ = false;  // このフレームで LY が WY と等しくなったか
 
-  void enter_mode(int m);
+  void enter_mode(int mode);
   void render_scanline();
   void check_lyc();
   bool stat_line() const;

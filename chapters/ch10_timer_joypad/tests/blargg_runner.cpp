@@ -46,21 +46,21 @@ int main(int argc, char** argv) {
   std::string serial;
   bool passed = false;
   bool failed = false;
-  // Blargg のテスト ROM は画面ではなくシリアルポートへ結果を 1 文字ずつ流す。
-  // 実機ならリンクケーブルの先へ出ていく信号を、ここで横取りして文字列に
-  // 溜める。画面を描けない段階でもテストが回せるのはこのおかげ。
+  // Blargg のテスト ROM は、結果をシリアルポートへも 1 文字ずつ送る。実機なら
+  // リンクケーブルの先へ出ていくその文字を、ここで受け取って文字列に溜める。
+  // だから、画面を描けない段階でもテストの結果が分かる。
   bus.set_serial_callback([&](char c) {
     serial.push_back(c);
     if (serial.find("Passed") != std::string::npos) passed = true;
     if (serial.find("Failed") != std::string::npos) failed = true;
   });
 
-  // 約 60 秒分（4.19MHz × 60 ≒ 2.5 億 T-cycle）を上限に回す。
+  // 約 60 秒分（4.19MHz × 60 ≒ 2.5 億 T-cycle）を上限に実行する。
   constexpr long long kMaxCycles = 250'000'000LL;
-  for (long long t = 0; t < kMaxCycles;) {
-    int c = cpu.step();
-    timer.step(c);
-    t += c;
+  for (long long total_cycles = 0; total_cycles < kMaxCycles;) {
+    int cycles = cpu.step();
+    timer.step(cycles);
+    total_cycles += cycles;
     if (passed) {
       std::printf("%s\n", serial.c_str());
       return 0;

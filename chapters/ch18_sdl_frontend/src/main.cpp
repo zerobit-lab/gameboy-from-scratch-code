@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
   }
   std::fprintf(stderr, "Loaded: %s\n", cart.header().title.c_str());
 
-  // ROM さえ読めれば、あとは System が中身を組み立ててくれる。
+  // ROM が読めれば、残りの部品は System が組み立てる。
   gb::System sys(std::move(cart));
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -61,9 +61,9 @@ int main(int argc, char** argv) {
 
   // PC のキーを Game Boy の 8 ボタンへ割り当てる。押した / 離したの両方を
   // Joypad へ伝えるので、down フラグ 1 つで KEYDOWN と KEYUP を兼ねる。
-  auto map_key = [&](SDL_Keycode k, bool down) {
+  auto map_key = [&](SDL_Keycode key, bool down) {
     using B = gb::Joypad::Button;
-    switch (k) {
+    switch (key) {
       case SDLK_RIGHT:
         sys.joypad().set_button(B::Right, down);
         break;
@@ -110,11 +110,11 @@ int main(int argc, char** argv) {
 
     sys.run_one_frame();
 
-    // 速度合わせは音に任せる。サウンドカードは 48000 サンプル/秒を淡々と
-    // 消費するので、キューが溜まりすぎたら待つ——それだけで実機の 59.7fps に
-    // 揃う。画面側でタイマを刻むより、音が途切れないぶん結果がいい。
-    // 音を出さないとき (--no-audio など) も、APU の中に溜まり続けないよう
-    // サンプルは受け取って捨てる。
+    // 速度は音声に合わせる。サウンドカードは 48000 サンプル/秒の一定の速さで
+    // 消費するので、キューが溜まりすぎたら待つ。これだけで実機の 59.7fps に
+    // 揃う。画面側で時間を計って待つより、音が途切れにくい。音を出さないとき
+    // (--no-audio など) も、APU の中に溜まり続けないようサンプルは受け取って
+    // 捨てる。
     int16_t buf[4096];
     int frames = sys.apu().pull_samples(buf, 2048);
     if (dev) {

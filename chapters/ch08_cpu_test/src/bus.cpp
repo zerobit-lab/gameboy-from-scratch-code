@@ -5,76 +5,77 @@
 
 namespace gb {
 
-// アドレスを担当先へ振り分けるだけの関数。if を「上限アドレスの昇順」に並べて
-// あるので、上から順に落ちてきた時点で範囲が確定する (下限の判定が要らない)。
-// どこにも当たらなければ 0xFF。これは実機のオープンバス —— 何も繋がっていない
-// 番地はプルアップされて 0xFF に見える —— を模したもの。
-uint8_t Bus::read8(uint16_t a) {
-  if (a < 0x8000) return cart_.mbc().read(a);
-  if (a < 0xC000) return cart_.mbc().read(a);
-  if (a < 0xD000) return wram_[a - 0xC000];  // bank 0
-  if (a < 0xE000) return wram_[wram_bank() * 0x1000 + (a - 0xD000)];
-  // Echo RAM: $E000-$FDFF には WRAM の同じ中身が二重に見える。設計というより
-  // 配線の都合で生まれた副産物で、$2000 引けば本体の番地になる。
-  if (a < 0xFE00) {  // echo
-    uint16_t m = uint16_t(a - 0x2000);
-    return (m < 0xD000) ? wram_[m - 0xC000]
-                        : wram_[wram_bank() * 0x1000 + (m - 0xD000)];
+// アドレスを担当先へ振り分けるだけの関数。if を「上限アドレスの昇順」に
+// 並べてあるので、上から順に判定すれば範囲が決まる (下限の判定が要らない)。
+// どの範囲にも当てはまらなければ 0xFF。実機でも、レジスタの無い I/O 領域の
+// 番地を読むと 0xFF になる。
+uint8_t Bus::read8(uint16_t addr) {
+  if (addr < 0x8000) return cart_.mbc().read(addr);
+  if (addr < 0xC000) return cart_.mbc().read(addr);
+  if (addr < 0xD000) return wram_[addr - 0xC000];  // bank 0
+  if (addr < 0xE000) return wram_[wram_bank() * 0x1000 + (addr - 0xD000)];
+  // Echo RAM: $E000-$FDFF には WRAM の同じ中身が二重に見える。意図した
+  // 機能ではなく、配線の都合でそうなっている。$2000 引けば本体の番地になる。
+  if (addr < 0xFE00) {  // echo
+    uint16_t wram_addr = uint16_t(addr - 0x2000);
+    return (wram_addr < 0xD000)
+               ? wram_[wram_addr - 0xC000]
+               : wram_[wram_bank() * 0x1000 + (wram_addr - 0xD000)];
   }
-  if (a < 0xFF00) return 0xFF;  // unused
-  if (a == 0xFF01) return serial_data_;
-  if (a == 0xFF02) return uint8_t(serial_ctrl_ | 0x7E);
-  if (a >= 0xFF80 && a < 0xFFFF) return hram_[a - 0xFF80];
-  if (a == 0xFFFF) return ie_;
+  if (addr < 0xFF00) return 0xFF;  // unused
+  if (addr == 0xFF01) return serial_data_;
+  if (addr == 0xFF02) return uint8_t(serial_ctrl_ | 0x7E);
+  if (addr >= 0xFF80 && addr < 0xFFFF) return hram_[addr - 0xFF80];
+  if (addr == 0xFFFF) return ie_;
   return 0xFF;
 }
 
 // read8 と同じ順に並べた書き込み側。違いは「書けない場所では何もしない」点と、
 // ROM 領域 ($0000-$7FFF) への書き込みが MBC へのバンク切替コマンドとして
 // 解釈されること (第 15 章)。ROM は書き換わらないが、書く動作に意味がある。
-void Bus::write8(uint16_t a, uint8_t v) {
-  if (a < 0x8000) {
-    cart_.mbc().write(a, v);
+void Bus::write8(uint16_t addr, uint8_t value) {
+  if (addr < 0x8000) {
+    cart_.mbc().write(addr, value);
     return;
   }
-  if (a < 0xC000) {
-    cart_.mbc().write(a, v);
+  if (addr < 0xC000) {
+    cart_.mbc().write(addr, value);
     return;
   }
-  if (a < 0xD000) {
-    wram_[a - 0xC000] = v;
+  if (addr < 0xD000) {
+    wram_[addr - 0xC000] = value;
     return;
   }  // bank 0
-  if (a < 0xE000) {
-    wram_[wram_bank() * 0x1000 + (a - 0xD000)] = v;
+  if (addr < 0xE000) {
+    wram_[wram_bank() * 0x1000 + (addr - 0xD000)] = value;
     return;
   }
-  if (a < 0xFE00) {  // echo
-    uint16_t m = uint16_t(a - 0x2000);
-    if (m < 0xD000)
-      wram_[m - 0xC000] = v;
+  if (addr < 0xFE00) {  // echo
+    uint16_t wram_addr = uint16_t(addr - 0x2000);
+    if (wram_addr < 0xD000)
+      wram_[wram_addr - 0xC000] = value;
     else
-      wram_[wram_bank() * 0x1000 + (m - 0xD000)] = v;
+      wram_[wram_bank() * 0x1000 + (wram_addr - 0xD000)] = value;
     return;
   }
-  if (a < 0xFF00) return;
-  if (a == 0xFF01) {
-    serial_data_ = v;
+  if (addr < 0xFF00) return;
+  if (addr == 0xFF01) {
+    serial_data_ = value;
     return;
   }
   // シリアル: bit7 に 1 を書くと送信開始。実機はケーブルの先へ送るが、ここでは
-  // コールバックへ 1 文字流すだけ。Blargg のテスト ROM はこの口に結果を書く。
-  if (a == 0xFF02) {
-    serial_ctrl_ = v;
-    if ((v & 0x80) && serial_cb_) serial_cb_(char(serial_data_));
+  // コールバックへ 1 文字渡すだけ。Blargg のテスト ROM はここに結果を書く。
+  if (addr == 0xFF02) {
+    serial_ctrl_ = value;
+    if ((value & 0x80) && serial_cb_) serial_cb_(char(serial_data_));
     return;
   }
-  if (a >= 0xFF80 && a < 0xFFFF) {
-    hram_[a - 0xFF80] = v;
+  if (addr >= 0xFF80 && addr < 0xFFFF) {
+    hram_[addr - 0xFF80] = value;
     return;
   }
-  if (a == 0xFFFF) {
-    ie_ = v;
+  if (addr == 0xFFFF) {
+    ie_ = value;
     return;
   }
 }

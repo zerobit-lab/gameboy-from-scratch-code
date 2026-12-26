@@ -1,13 +1,13 @@
 // SM83 命令デコーダ — execute() と execute_cb()
 //
 // 256 個の opcode を 1 つずつ書き並べるのではなく、規則的なところは
-// 「ビットを分解して 1 本にまとめる」、不規則なところだけ switch に並べる。
+// 「ビットを分解して 1 つにまとめる」、不規則なところだけ switch に並べる。
 // このファイルは最終的にこう分かれる:
 //
 //   範囲                 | 中身               | 書き方
 //   ---------------------+--------------------+----------------------
-//   0x40-0x7F            | LD r, r' (64 命令) | ビット分解して 1 本に
-//   0x80-0xBF            | ALU r (64 命令)    | ビット分解して 1 本に
+//   0x40-0x7F            | LD r, r' (64 命令) | ビット分解して 1 つに
+//   0x80-0xBF            | ALU r (64 命令)    | ビット分解して 1 つに
 //   0xCB xx              | CB 拡張 (256 命令) | execute_cb() へ
 //   0x00-0x3F, 0xC0-0xFF | 残りの不規則な命令 | 個別の switch
 //
@@ -32,74 +32,59 @@ namespace {
 // INC rp が 0x03/0x13/0x23/0x33 と 0x10 刻みで並ぶのは、上位ニブル (上位
 // 4bit のこと) の bit1-0 がそのままこの番号になっているから。
 constexpr int RP_BC = 0, RP_DE = 1, RP_HL = 2, RP_SP = 3;
+constexpr int RP_AF = 3;  // PUSH と POP だけは、3 番が SP ではなく AF
 
 }  // namespace
 
 int Cpu::execute(uint8_t op) {
   // 「番号 → レジスタペア」の表を 2 種類用意する。番号の付け方は同じでも
-  // 3 番だけが違い、rp では SP を、rp2 では AF を指す。ハードウェアが 2 つの
-  // 表を持っているので、こちらも 2 つ書く。
-  auto get_rp = [&](int i) -> uint16_t {
-    switch (i & 3) {
+  // 3 番だけが違い、rp では SP を、rp2 では AF を指す。rp2 を使うのは PUSH と
+  // POP だけ。
+  auto set_rp = [&](int pair, uint16_t value) {
+    switch (pair & 3) {
       case RP_BC:
-        return bc();
-      case RP_DE:
-        return de();
-      case RP_HL:
-        return hl();
-      case RP_SP:
-        return sp_;
-    }
-    return 0;
-  };
-  // get_rp は set_rp と対の形を見せるために置いてあるだけで、読み出し側は
-  // 各 case が bc()/de() を直接呼ぶ。未使用警告だけ潰しておく。
-  (void)get_rp;
-  auto set_rp = [&](int i, uint16_t v) {
-    switch (i & 3) {
-      case RP_BC:
-        set_bc(v);
+        set_bc(value);
         break;
       case RP_DE:
-        set_de(v);
+        set_de(value);
         break;
       case RP_HL:
-        set_hl(v);
+        set_hl(value);
         break;
       case RP_SP:
-        sp_ = v;
+        sp_ = value;
         break;
     }
   };
   // PUSH/POP 用のレジスタペア（3 番が SP でなく AF になる点に注意）。
   // スタックに SP 自身を積んでも意味が無い一方、フラグごと退避したい場面は
   // 多い。だから PUSH/POP のときだけ 3 番が AF に差し替わる。
-  auto get_rp2 = [&](int i) -> uint16_t {
-    switch (i & 3) {
-      case 0:  // 0 = BC
+  auto get_rp2 = [&](int pair) -> uint16_t {
+    switch (pair & 3) {
+      case RP_BC:
         return bc();
-      case 1:  // 1 = DE
+      case RP_DE:
         return de();
-      case 2:  // 2 = HL
+      case RP_HL:
         return hl();
-      case 3:  // 3 = AF (rp と違い SP ではない)
+      case RP_AF:
         return af();
     }
     return 0;
   };
-  auto set_rp2 = [&](int i, uint16_t v) {
-    switch (i & 3) {
-      case 0:  // 0 = BC
-        set_bc(v);
+  auto set_rp2 = [&](int pair, uint16_t value) {
+    switch (pair & 3) {
+      case RP_BC:
+        set_bc(value);
         break;
-      case 1:  // 1 = DE
-        set_de(v);
+      case RP_DE:
+        set_de(value);
         break;
-      case 2:  // 2 = HL
-        set_hl(v);
+      case RP_HL:
+        set_hl(value);
         break;
-      case 3:  // 3 = AF (rp と違い SP ではない)
-        set_af(v);
+      case RP_AF:
+        set_af(value);
         break;
     }
   };
@@ -115,10 +100,10 @@ int Cpu::execute(uint8_t op) {
   //   --------+---+---+---+---+---+---+------+--
   //   ddd/sss | B | C | D | E | H | L | (HL) | A
   //
-  // 6 番の (HL) は read_r8/write_r8 がメモリアクセスとして吸収するので、
-  // 64 命令ぶんの表がこの数行で片づく。ただし 1 か所だけ穴がある。
+  // 6 番の (HL) は read_r8/write_r8 がメモリアクセスとして処理するので、
+  // 64 命令ぶんの表がこの数行で書ける。ただし例外が 1 つある。
   // 01 110 110 = 0x76 は LD (HL),(HL) という意味を成さない組み合わせで、
-  // SM83 はそこに HALT を置いた。
+  // SM83 はここを HALT に割り当てている。
   if (op >= 0x40 && op < 0x80) {
     if (op == 0x76) {
       halted_ = true;  // HALT（細部は第 9 章）
@@ -136,7 +121,7 @@ int Cpu::execute(uint8_t op) {
   // 「下位ニブルで命令の種類、上位ニブルでレジスタペア」の表になっている:
   //   x1=LD rp,nn  x2=LD (rp),A  x3=INC rp  x9=ADD HL,rp  xA=LD A,(rp)
   //   xB=DEC rp  x4/xC=INC r  x5/xD=DEC r  x6/xE=LD r,n
-  // 表の形をなぞりながら書くと、次に来る opcode が先に読めるようになる。
+  // この表の順に書いていくと、次に来る opcode を予想できる。
   switch (op) {
     case 0x00:
       return 4;  // NOP : 何もしないが 4 T-cycle は消費する
@@ -159,8 +144,9 @@ int Cpu::execute(uint8_t op) {
 
     // LD (BC)/(DE)/(HL+)/(HL-), A
     // A をメモリへ書く。8 = opcode 4 + 書き込み 4。HL+ / HL- は「書いたあとに
-    // HL を自動で進める / 戻す」もので、転送ループの定番。ROM から VRAM へ
-    // 1 バイトずつ転送するコードは、書き込みと HL 更新をこの 1 命令で済ませる。
+    // HL を自動で 1 増やす / 1 減らす」もので、転送ループによく使う。
+    // ROM から VRAM へ 1 バイトずつ転送するコードは、書き込みと HL 更新をこの
+    // 1 命令で済ませる。
     case 0x02:  // LD (BC), A
       bus_.write8(bc(), a_);
       return 8;
@@ -168,21 +154,21 @@ int Cpu::execute(uint8_t op) {
       bus_.write8(de(), a_);
       return 8;
     case 0x22: {  // LD (HL+), A : 書き込み後に HL をインクリメント
-      uint16_t v = hl();
-      bus_.write8(v, a_);
-      set_hl(v + 1);
+      uint16_t addr = hl();
+      bus_.write8(addr, a_);
+      set_hl(addr + 1);
       return 8;
     }
     case 0x32: {  // LD (HL-), A : 書き込み後に HL をデクリメント
-      uint16_t v = hl();
-      bus_.write8(v, a_);
-      set_hl(v - 1);
+      uint16_t addr = hl();
+      bus_.write8(addr, a_);
+      set_hl(addr - 1);
       return 8;
     }
 
     // LD A, (BC)/(DE)/(HL+)/(HL-)
     // 上の逆向き。HL+ / HL- の自動更新も同じで、こちらはテーブルや文字列を
-    // 先頭から順に読み進める用途で頻出する。
+    // 先頭から順に読むときによく使う。
     case 0x0A:  // LD A, (BC)
       a_ = bus_.read8(bc());
       return 8;
@@ -190,23 +176,23 @@ int Cpu::execute(uint8_t op) {
       a_ = bus_.read8(de());
       return 8;
     case 0x2A: {  // LD A, (HL+) : 読み込み後に HL をインクリメント
-      uint16_t v = hl();
-      a_ = bus_.read8(v);
-      set_hl(v + 1);
+      uint16_t addr = hl();
+      a_ = bus_.read8(addr);
+      set_hl(addr + 1);
       return 8;
     }
     case 0x3A: {  // LD A, (HL-) : 読み込み後に HL をデクリメント
-      uint16_t v = hl();
-      a_ = bus_.read8(v);
-      set_hl(v - 1);
+      uint16_t addr = hl();
+      a_ = bus_.read8(addr);
+      set_hl(addr - 1);
       return 8;
     }
 
     // LD (nn), SP
     // SP をメモリへ直接書ける唯一の命令。20 = opcode 4 + nn 8 + 16bit 書き 8。
     case 0x08: {  // LD (nn), SP
-      uint16_t a = fetch16();
-      bus_.write16(a, sp_);
+      uint16_t addr = fetch16();
+      bus_.write16(addr, sp_);
       return 20;
     }
 
@@ -222,8 +208,8 @@ int Cpu::execute(uint8_t op) {
       h_ = fetch8();
       return 8;
     case 0x36: {  // LD (HL), n
-      uint8_t v = fetch8();
-      bus_.write8(hl(), v);
+      uint8_t value = fetch8();
+      bus_.write8(hl(), value);
       return 12;
     }
     case 0x0E:  // LD C, n
@@ -246,44 +232,44 @@ int Cpu::execute(uint8_t op) {
     // POP AF (0xF1) だけは注意で、F の下位 4bit は物理的に存在しないため
     // 捨てられる (set_af が 0xF0 でマスクしている)。
     case 0xC1:  // POP BC
-      set_rp2(0, pop16());
+      set_rp2(RP_BC, pop16());
       return 12;
     case 0xD1:  // POP DE
-      set_rp2(1, pop16());
+      set_rp2(RP_DE, pop16());
       return 12;
     case 0xE1:  // POP HL
-      set_rp2(2, pop16());
+      set_rp2(RP_HL, pop16());
       return 12;
     case 0xF1:  // POP AF
-      set_rp2(3, pop16());
+      set_rp2(RP_AF, pop16());
       return 12;
     case 0xC5:  // PUSH BC
-      push16(get_rp2(0));
+      push16(get_rp2(RP_BC));
       return 16;
     case 0xD5:  // PUSH DE
-      push16(get_rp2(1));
+      push16(get_rp2(RP_DE));
       return 16;
     case 0xE5:  // PUSH HL
-      push16(get_rp2(2));
+      push16(get_rp2(RP_HL));
       return 16;
     case 0xF5:  // PUSH AF
-      push16(get_rp2(3));
+      push16(get_rp2(RP_AF));
       return 16;
 
     // LDH / LD (C)/(nn) : 0xFF00 番台の I/O レジスタへ高速アクセス
-    // LDH は「$FF00 + 1 バイト」で届くので 2 バイト・12 cycle。同じ番地を
-    // LD (nn),A で書くと 3 バイト・16 cycle かかる。I/O へ毎フレーム読み書き
-    // するゲームにはこの差が効くので、実 ROM では LDH が多用される。
-    // 0xE2/0xF2 の LD (C),A は $FF00 + C。番地を計算で作れるので、
+    // LDH は番地を「$FF00 + 1 バイト」で指定するので 2 バイト・12 cycle。
+    // 同じ番地を LD (nn),A で書くと 3 バイト・16 cycle かかる。
+    // I/O は毎フレーム読み書きするので、実 ROM では短くて速い LDH が多く
+    // 使われる。0xE2/0xF2 の LD (C),A は $FF00 + C。番地を計算で作れるので、
     // 連続した I/O をループで順に読み書きするときに使う。
     case 0xE0: {  // LDH (n), A
-      uint8_t n = fetch8();
-      bus_.write8(uint16_t(0xFF00 + n), a_);
+      uint8_t offset = fetch8();
+      bus_.write8(uint16_t(0xFF00 + offset), a_);
       return 12;
     }
     case 0xF0: {  // LDH A, (n)
-      uint8_t n = fetch8();
-      a_ = bus_.read8(uint16_t(0xFF00 + n));
+      uint8_t offset = fetch8();
+      a_ = bus_.read8(uint16_t(0xFF00 + offset));
       return 12;
     }
     case 0xE2:  // LD (C), A
@@ -293,13 +279,13 @@ int Cpu::execute(uint8_t op) {
       a_ = bus_.read8(uint16_t(0xFF00 + c_));
       return 8;
     case 0xEA: {  // LD (nn), A
-      uint16_t a = fetch16();
-      bus_.write8(a, a_);
+      uint16_t addr = fetch16();
+      bus_.write8(addr, a_);
       return 16;
     }
     case 0xFA: {  // LD A, (nn)
-      uint16_t a = fetch16();
-      a_ = bus_.read8(a);
+      uint16_t addr = fetch16();
+      a_ = bus_.read8(addr);
       return 16;
     }
 

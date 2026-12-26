@@ -14,8 +14,8 @@ namespace {
 int g_total = 0;
 int g_fail = 0;
 
-// テストフレームワークは持ち込まず、PASS/FAIL を数えるだけの関数で済ませる。
-// 章が進むたびに main へ 1 行ずつ足していける軽さを優先している。
+// テストフレームワークは使わず、PASS/FAIL を数えるだけの関数で済ませる。
+// 章が進むたびに main へ 1 行ずつ足していける。
 void check(bool cond, const char* label) {
   ++g_total;
   if (cond) {
@@ -54,16 +54,45 @@ int main() {
   gb::Cpu cpu(bus);
   cpu.reset();
   {
-    auto s = cpu.save_state();
-    check(s.pc == 0x0100, "ch4: reset() 直後の PC が $0100");
-    check(s.a == 0x01 && s.f == 0xB0, "ch4: reset() 直後の AF が起動直後値");
-    check(s.sp == 0xFFFE, "ch4: reset() 直後の SP が $FFFE");
+    auto state = cpu.save_state();
+    check(state.pc == 0x0100, "ch4: reset() 直後の PC が $0100");
+    check(state.a == 0x01 && state.f == 0xB0,
+          "ch4: reset() 直後の AF が起動直後値");
+    check(state.sp == 0xFFFE, "ch4: reset() 直後の SP が $FFFE");
   }
   cpu.step();
   {
-    auto s = cpu.save_state();
-    check(s.pc == 0x0101, "ch4: NOP を1回 step() すると PC が $0101 に進む");
+    auto state = cpu.save_state();
+    check(state.pc == 0x0101,
+          "ch4: NOP を1回 step() すると PC が $0101 に進む");
   }
+
+  // ---- 第9章: 割り込み ----
+  // WRAM に命令を置き、タイマ割り込みを要求した状態で 3 回 step() する
+  auto run3 = [&](uint8_t op1, uint8_t op2) {
+    bus.write8(0xC200, op1);
+    bus.write8(0xC201, op2);
+    bus.write8(0xFFFF, 0x04);  // IE: タイマを許可
+    bus.write8(0xFF0F, 0x04);  // IF: タイマを要求
+    gb::Cpu::State state{};
+    state.pc = 0xC200;
+    state.sp = 0xD000;
+    cpu.load_state(state);
+    for (int i = 0; i < 3; ++i) cpu.step();
+    return cpu.save_state();
+  };
+  {
+    auto state = run3(0xFB, 0x04);  // EI; INC B
+    check(state.pc == 0x0050 && state.b == 1 && bus.read16(state.sp) == 0xC202,
+          "ch9: EI の次の命令を実行してから割り込みに入る");
+    state = run3(0xFB, 0xF3);  // EI; DI
+    check(state.pc == 0xC203, "ch9: EI の直後に DI があれば割り込みに入らない");
+    state = run3(0xFB, 0x76);  // EI; HALT
+    check(state.pc == 0x0050 && bus.read16(state.sp) == 0xC201,
+          "ch9: EI; HALT で入った割り込みの戻り先は HALT");
+  }
+  bus.write8(0xFFFF, 0x00);  // 後の章の検査のために元へ戻す
+  bus.write8(0xFF0F, 0x00);
 
   std::printf("\n%s (%d/%d PASS)\n", g_fail == 0 ? "ALL PASS" : "FAILED",
               g_total - g_fail, g_total);

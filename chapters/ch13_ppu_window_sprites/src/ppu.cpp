@@ -9,7 +9,7 @@ namespace gb {
 
 namespace {
 
-// DMG は白黒 4 階調。実機は緑がかった液晶なので、その色味に寄せた ARGB を
+// DMG は白黒 4 階調。実機は緑がかった液晶なので、それに近い色の ARGB を
 // 並べておく。番号 0 が一番明るい。
 constexpr uint32_t SHADES[4] = {
     0xFFE0F8D0u,  // 0
@@ -21,43 +21,53 @@ constexpr uint32_t SHADES[4] = {
 // どれか」を決める。タイルのビットを書き換えずにこのレジスタだけ差し替えると
 // 画面全体が反転する。フェードイン / アウトの演出はこれで作る。
 inline uint32_t shade(uint8_t pal, int color_id) {
-  int s = (pal >> (color_id * 2)) & 3;
-  return SHADES[s];
+  int level = (pal >> (color_id * 2)) & 3;
+  return SHADES[level];
 }
 
 }  // namespace
 
-void Ppu::enter_mode(int m) {
-  mode_ = m;
-  stat_ = uint8_t((stat_ & 0xFC) | (m & 3));
+void Ppu::enter_mode(int mode) {
+  mode_ = mode;
+  stat_ = uint8_t((stat_ & 0xFC) | (mode & 3));
   // STAT 割り込み（モード切替で発生。第 14 章で「STAT 線」方式に改める）
   bool fire = false;
-  if (m == 0 && (stat_ & 0x08)) fire = true;
-  if (m == 1 && (stat_ & 0x10)) fire = true;
-  if (m == 2 && (stat_ & 0x20)) fire = true;
+  if (mode == 0 && (stat_ & 0x08)) fire = true;
+  if (mode == 1 && (stat_ & 0x10)) fire = true;
+  if (mode == 2 && (stat_ & 0x20)) fire = true;
   if (fire) cpu_.request_interrupt(1);
 }
 void Ppu::check_lyc() {
-  bool eq = (ly_ == lyc_);
-  if (eq)
+  if (!(lcdc_ & 0x80)) return;  // LCD が消えている間は比べない
+  bool match = (ly_ == lyc_);
+  if (match)
     stat_ |= 0x04;
   else
     stat_ &= ~uint8_t(0x04);
-  if (eq && (stat_ & 0x40)) cpu_.request_interrupt(1);
+  if (match && (stat_ & 0x40)) cpu_.request_interrupt(1);
 }
 
-// CPU が進んだぶんだけ dot を進める。LCD が消えている間は LY もモードも 0 に
-// 張り付き、時間が止まったように見えるのが実機の振る舞い。
-void Ppu::step(int t) {
+// CPU が進んだぶんだけ dot を進める。LCD が消えている間は LY もモードも 0 の
+// まま変わらない。VBlank が来ないので、代わりに 1 フレームぶんの時間を数えて
+// frame_ready_ を立てる。立てないと、メインループが次のフレームへ進めない。
+void Ppu::step(int cycles) {
   if (!(lcdc_ & 0x80)) {
     ly_ = 0;
     dot_ = 0;
     mode_ = 0;
     stat_ = uint8_t(stat_ & 0xFC);
+    off_dots_ += cycles;
+    if (off_dots_ >= 154 * 456) {
+      off_dots_ -= 154 * 456;
+      frame_ready_ = true;
+    }
     return;
   }
-  while (t-- > 0) {
+  while (cycles-- > 0) {
     ++dot_;
+    // Window の縦の開始条件。LY が WY と等しくなったら、そのフレームの間は
+    // 成立したまま。あとから WY を書き換えても取り消されない。
+    if (ly_ == wy_) wy_reached_ = true;
     if (mode_ == 2 && dot_ >= 80) {
       enter_mode(3);
     }  // OAM 探索は 80 dot
@@ -67,21 +77,22 @@ void Ppu::step(int t) {
       enter_mode(0);
     } else if (mode_ == 0 && dot_ >= 456) {
       dot_ = 0;
-      ++ly_;
-      check_lyc();
-      if (ly_ == 144) {  // 表示 144 行を終えたら VBlank へ
+      if (ly_ == H - 1) {  // 表示 144 行を終えたら VBlank へ
         enter_mode(1);
         cpu_.request_interrupt(0);  // VBlank 割り込み
         frame_ready_ = true;
       } else {
         enter_mode(2);
       }
+      ++ly_;  // LY と LYC の比較が変わるのは、モードが変わったあと
+      check_lyc();
     } else if (mode_ == 1 && dot_ >= 456) {
       dot_ = 0;
       ++ly_;
       if (ly_ > 153) {  // 154 行で 1 フレーム完了
         ly_ = 0;
-        window_line_ = 0;  // Window 行カウンタはフレーム先頭でリセット
+        window_line_ = 0;  // Window の状態はフレーム先頭でリセット
+        wy_reached_ = false;
         enter_mode(2);
       }
       check_lyc();
@@ -93,28 +104,29 @@ void Ppu::render_scanline() {
   if (ly_ >= H) return;
   std::array<uint8_t, W> bg_color_id{};  // OBJ の優先判定で使う (第 13 章)
 
-  // Background: 画面は 32×32 個のタイル番号が並んだ「タイルマップ」と、
-  // 8×8 の絵が詰まった「タイルデータ」の 2 段構えで出来ている。1 タイルは
-  // 16 バイト、1 行ぶんが 2 バイトで、その 2 バイトを縦に重ねた 2bit が色番号
-  // になる (プレーン方式)。SCY/SCX ぶんずらして 256×256 の中を 160×144 の窓で
-  // 覗くので、& 0xFF で素直に一周する。
+  // Background: 背景の絵は、32×32 個のタイル番号が並んだ「タイルマップ」と、
+  // 8×8 の絵が並んだ「タイルデータ」に分けて置かれている。
+  // 1 タイルは 16 バイト、1 行ぶんが 2 バイトで、その 2 バイトの同じ列の
+  // 2bit が色番号になる (プレーン方式)。表示するのは 256×256 のうち
+  // (SCX, SCY) から始まる 160×144 の範囲で、端を越えたら & 0xFF で反対側の端へ
+  // 戻る。
   if (lcdc_ & 0x01) {
     bool unsigned_addr = lcdc_ & 0x10;
     uint16_t map_base = (lcdc_ & 0x08) ? 0x9C00 : 0x9800;
-    int y = (ly_ + scy_) & 0xFF;
-    int tile_y = y >> 3, line = y & 7;
+    int bg_y = (ly_ + scy_) & 0xFF;
+    int tile_y = bg_y >> 3, line = bg_y & 7;
     for (int x = 0; x < W; ++x) {
-      int xx = (x + scx_) & 0xFF;
-      int idx = vram_[map_base + tile_y * 32 + (xx >> 3) - 0x8000];
+      int bg_x = (x + scx_) & 0xFF;
+      int tile_no = vram_[map_base + tile_y * 32 + (bg_x >> 3) - 0x8000];
       // タイルデータの引き方は LCDC bit4 で 2 通りある。$8000 起点なら番号は
-      // 符号なし 0-255、$9000 起点なら符号つき -128〜127。同じ番号でも別の絵に
-      // なるので、ここを取り違えると画面が「それらしいゴミ」で埋まる。
-      uint16_t ta = unsigned_addr
-                        ? uint16_t(0x8000 + uint16_t(idx) * 16)
-                        : uint16_t(0x9000 + int16_t(int8_t(idx)) * 16);
-      uint8_t lo = vram_[ta + line * 2 - 0x8000];
-      uint8_t hi = vram_[ta + line * 2 + 1 - 0x8000];
-      int bit = 7 - (xx & 7);
+      // 符号なし 0-255、$9000 起点なら符号つき -128〜127。同じ番号でも別の
+      // 絵になるので、ここを取り違えると、間違ったタイルが画面に並ぶ。
+      uint16_t tile_addr =
+          unsigned_addr ? uint16_t(0x8000 + uint16_t(tile_no) * 16)
+                        : uint16_t(0x9000 + int16_t(int8_t(tile_no)) * 16);
+      uint8_t lo = vram_[tile_addr + line * 2 - 0x8000];
+      uint8_t hi = vram_[tile_addr + line * 2 + 1 - 0x8000];
+      int bit = 7 - (bg_x & 7);
       int color = ((hi >> bit) & 1) << 1 | ((lo >> bit) & 1);
       bg_color_id[x] = uint8_t(color);
       fb_[ly_ * W + x] = shade(bgp_, color);
@@ -124,24 +136,24 @@ void Ppu::render_scanline() {
   }
 
   // Window: BG と同じ描き方だが、スクロールせず常に左上から描き始める領域。
-  // 画面上の位置は WX-7 / WY で決まる (この -7 は実機の癖)。行カウンタが LY と
-  // 別なのは、「実際に描いた行だけ進む」ため。途中で WY を動かすゲームがある。
+  // 画面上の位置は WX-7 / WY で決まる (-7 は実機の仕様)。行カウンタが LY と
+  // 別なのは、「実際に描いた行だけ進む」ため。
   bool wnd_drawn = false;
-  if ((lcdc_ & 0x21) == 0x21 && wy_ <= ly_ && wx_ <= 166) {
+  if ((lcdc_ & 0x21) == 0x21 && wy_reached_ && wx_ <= 166) {
     uint16_t map_base = (lcdc_ & 0x40) ? 0x9C00 : 0x9800;
     bool unsigned_addr = lcdc_ & 0x10;
-    int y = window_line_;
-    int tile_y = y >> 3, line = y & 7;
+    int win_y = window_line_;
+    int tile_y = win_y >> 3, line = win_y & 7;
     for (int x = 0; x < W; ++x) {
-      int wx_off = x - (int(wx_) - 7);
-      if (wx_off < 0) continue;
-      int idx = vram_[map_base + tile_y * 32 + (wx_off >> 3) - 0x8000];
-      uint16_t ta = unsigned_addr
-                        ? uint16_t(0x8000 + uint16_t(idx) * 16)
-                        : uint16_t(0x9000 + int16_t(int8_t(idx)) * 16);
-      uint8_t lo = vram_[ta + line * 2 - 0x8000];
-      uint8_t hi = vram_[ta + line * 2 + 1 - 0x8000];
-      int bit = 7 - (wx_off & 7);
+      int win_x = x - (int(wx_) - 7);
+      if (win_x < 0) continue;
+      int tile_no = vram_[map_base + tile_y * 32 + (win_x >> 3) - 0x8000];
+      uint16_t tile_addr =
+          unsigned_addr ? uint16_t(0x8000 + uint16_t(tile_no) * 16)
+                        : uint16_t(0x9000 + int16_t(int8_t(tile_no)) * 16);
+      uint8_t lo = vram_[tile_addr + line * 2 - 0x8000];
+      uint8_t hi = vram_[tile_addr + line * 2 + 1 - 0x8000];
+      int bit = 7 - (win_x & 7);
       int color = ((hi >> bit) & 1) << 1 | ((lo >> bit) & 1);
       bg_color_id[x] = uint8_t(color);
       fb_[ly_ * W + x] = shade(bgp_, color);
@@ -153,47 +165,54 @@ void Ppu::render_scanline() {
   if (!(lcdc_ & 0x02)) return;
 
   // OBJ (スプライト): OAM に 40 個ぶんの情報 (Y, X, タイル番号, 属性) が並ぶ。
-  // 1 ラインに出せるのは先着 10 個までで、これは実機の探索時間 (Mode2 の 80
-  // dot) から来る制限。ちらつきを起こすゲームはこの上限に当たっている。
+  // 1 ラインに出せるのは先着 10 個まで。実機には、選んだ OBJ を覚えておく
+  // 場所が 10 個ぶんしかない。11 個目からは、その行には描かれない。
   int sprite_h = (lcdc_ & 0x04) ? 16 : 8;
   struct Cand {
     int x, oam_index;
   };
   std::array<Cand, 10> cands{};
-  int n = 0;
-  for (int i = 0; i < 40 && n < 10; ++i) {
-    int oy = int(oam_[i * 4 + 0]) - 16;
-    if (int(ly_) >= oy && int(ly_) < oy + sprite_h)
-      cands[n++] = {int(oam_[i * 4 + 1]) - 8, i};
+  int count = 0;
+  for (int i = 0; i < 40 && count < 10; ++i) {
+    int obj_y = int(oam_[i * 4 + 0]) - 16;
+    if (int(ly_) >= obj_y && int(ly_) < obj_y + sprite_h)
+      cands[count++] = {int(oam_[i * 4 + 1]) - 8, i};
   }
   // DMG の重なり順は「X が小さいほど手前」。同じ X なら OAM の若い方が手前で、
-  // stable_sort だからその並びが保たれる。描画は奥から順 (逆走査) に上書き。
+  // stable_sort だからその並びが保たれる。
   std::stable_sort(cands.begin(),
-                   cands.begin() + n,  // DMG: X が小さいスプライトが手前
+                   cands.begin() + count,  // DMG: X が小さいスプライトが手前
                    [](const Cand& a, const Cand& b) { return a.x < b.x; });
 
-  for (int s = n - 1; s >= 0; --s) {
-    int i = cands[s].oam_index;
-    int oy = int(oam_[i * 4 + 0]) - 16;
-    int ox = cands[s].x;
-    uint8_t tile = oam_[i * 4 + 2];
-    uint8_t attr = oam_[i * 4 + 3];
-    if (sprite_h == 16) tile &= 0xFE;
+  // 手前の OBJ から順に見て、最初に当たった不透明なピクセルでその列の OBJ を
+  // 決める。BG との前後を比べるのは、決まった 1 個だけ。
+  std::array<bool, W> obj_decided{};
+  for (int order = 0; order < count; ++order) {
+    int oam_index = cands[order].oam_index;
+    int obj_y = int(oam_[oam_index * 4 + 0]) - 16;
+    int obj_x = cands[order].x;
+    uint8_t tile_no = oam_[oam_index * 4 + 2];
+    uint8_t attr = oam_[oam_index * 4 + 3];
+    if (sprite_h == 16) tile_no &= 0xFE;
 
-    int ly_in = int(ly_) - oy;
-    if (attr & 0x40) ly_in = sprite_h - 1 - ly_in;
-    uint16_t ta = uint16_t(0x8000 + uint16_t(tile) * 16 + ly_in * 2);
-    uint8_t lo = vram_[ta - 0x8000];
-    uint8_t hi = vram_[ta + 1 - 0x8000];
+    int obj_line = int(ly_) - obj_y;
+    if (attr & 0x40) obj_line = sprite_h - 1 - obj_line;
+    uint16_t tile_addr =
+        uint16_t(0x8000 + uint16_t(tile_no) * 16 + obj_line * 2);
+    uint8_t lo = vram_[tile_addr - 0x8000];
+    uint8_t hi = vram_[tile_addr + 1 - 0x8000];
 
     for (int px = 0; px < 8; ++px) {
-      int x = ox + px;
+      int x = obj_x + px;
       if (x < 0 || x >= W) continue;
       int bit = (attr & 0x20) ? px : (7 - px);  // 属性 bit5 で左右反転
       int color = ((hi >> bit) & 1) << 1 | ((lo >> bit) & 1);
       if (color == 0) continue;  // OBJ の色 0 は「透明」(BG が見える)
-      // 属性 bit7 が立っていると BG の色 1-3 の裏に回る。キャラが草むらに
-      // 隠れる、といった表現はこのビットで作る。
+      if (obj_decided[x]) continue;  // もっと手前の OBJ で決まっている
+      obj_decided[x] = true;
+      // 属性 bit7 が立っていると BG の色 1-3 の後ろになる。キャラが草むらに
+      // 隠れる、といった表現はこのビットで作る。奥にある OBJ が代わりに
+      // 見えることはない。
       if ((attr & 0x80) && bg_color_id[x] != 0) continue;
       uint8_t pal = (attr & 0x10) ? obp1_ : obp0_;
       fb_[ly_ * W + x] = shade(pal, color);
@@ -203,8 +222,8 @@ void Ppu::render_scanline() {
 
 // $FF40-$FF4B と CGB 用レジスタの読み書き。ここに来る前に Bus が番地で振り分け
 // 済みなので、PPU 側はレジスタの意味だけを見ればいい。
-uint8_t Ppu::read_reg(uint16_t a) {
-  switch (a) {
+uint8_t Ppu::read_reg(uint16_t addr) {
+  switch (addr) {
     case 0xFF40:
       return lcdc_;
     case 0xFF41:
@@ -231,49 +250,54 @@ uint8_t Ppu::read_reg(uint16_t a) {
   return 0xFF;
 }
 
-void Ppu::write_reg(uint16_t a, uint8_t v) {
-  switch (a) {
+void Ppu::write_reg(uint16_t addr, uint8_t value) {
+  switch (addr) {
     case 0xFF40: {
       bool was_on = lcdc_ & 0x80;
-      lcdc_ = v;
-      if (was_on && !(v & 0x80)) {  // LCD off の瞬間に LY/モードをクリア
+      lcdc_ = value;
+      if (was_on && !(value & 0x80)) {  // LCD off の瞬間に LY/モードをクリア
         ly_ = 0;
         dot_ = 0;
+        off_dots_ = 0;
         mode_ = 0;
         stat_ = uint8_t(stat_ & 0xFC);
+        window_line_ = 0;  // 点け直すと新しいフレームなので Window も最初から
+        wy_reached_ = false;
+      } else if (!was_on && (value & 0x80)) {  // LCD on: 0 行目の先頭から始める
+        mode_ = 2;
+        check_lyc();  // LY = 0 と LYC を比べ直す
       }
       break;
     }
     case 0xFF41:
-      stat_ = uint8_t((stat_ & 0x07) | (v & 0x78));
+      stat_ = uint8_t((stat_ & 0x07) | (value & 0x78));
       break;
     case 0xFF42:
-      scy_ = v;
+      scy_ = value;
       break;
     case 0xFF43:
-      scx_ = v;
+      scx_ = value;
       break;
     case 0xFF44:
-      ly_ = 0;
-      break;  // LY への書込みは 0 リセット
+      break;  // LY は読み取り専用。書き込んでも値は変わらない
     case 0xFF45:
-      lyc_ = v;
+      lyc_ = value;
       check_lyc();
       break;
     case 0xFF47:
-      bgp_ = v;
+      bgp_ = value;
       break;
     case 0xFF48:
-      obp0_ = v;
+      obp0_ = value;
       break;
     case 0xFF49:
-      obp1_ = v;
+      obp1_ = value;
       break;
     case 0xFF4A:
-      wy_ = v;
+      wy_ = value;
       break;
     case 0xFF4B:
-      wx_ = v;
+      wx_ = value;
       break;
   }
 }

@@ -9,7 +9,7 @@ namespace gb {
 // (DMG なら 0x01、CGB なら 0x11) で本体を見分ける ROM もある。
 void Cpu::reset() {
   a_ = 0x01;
-  f_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
+  flags_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
   b_ = 0x00;
   c_ = 0x13;
   d_ = 0x00;
@@ -24,17 +24,17 @@ void Cpu::reset() {
   halt_bug_ = false;
 }
 
-// CPU がオペコードやオペランドを 1 バイト読む唯一の入口。読んだら PC を
-// 1 進める——のが普通だが、halt バグのときだけ 1 回進めない (第 9 章)。
+// CPU がオペコードやオペランドを 1 バイト読むときに必ず使う関数。普通は読んだら
+// PC を 1 進めるが、halt バグのときだけ 1 回進めない (第 9 章)。
 uint8_t Cpu::fetch8() {
-  uint8_t v = bus_.read8(pc_);
+  uint8_t value = bus_.read8(pc_);
   if (halt_bug_) {
     halt_bug_ = false;
   }  // halt バグ: PC を進めない
   else {
     ++pc_;
   }
-  return v;
+  return value;
 }
 uint16_t Cpu::fetch16() {
   uint16_t lo = fetch8();  // リトルエンディアン: 下位が先
@@ -44,230 +44,238 @@ uint16_t Cpu::fetch16() {
 
 // スタックは $FFFE から下へ伸びる。push は先に SP を 2 減らしてから 16bit を
 // 書き、pop はその逆順。バイトの並べ方は write16/read16 側で処理する。
-void Cpu::push16(uint16_t v) {
+void Cpu::push16(uint16_t value) {
   sp_ -= 2;  // スタックは下位アドレスへ伸びる
-  bus_.write16(sp_, v);
+  bus_.write16(sp_, value);
 }
 uint16_t Cpu::pop16() {
-  uint16_t v = bus_.read16(sp_);
+  uint16_t value = bus_.read16(sp_);
   sp_ += 2;
-  return v;
+  return value;
 }
 
 // 条件番号 0-3 は opcode の bit4-3 そのもの。JR/JP/CALL/RET の条件付き版が
-// この 1 本を共有するので、条件分岐の実装は各命令では 1 行で済む。
-bool Cpu::cc(int idx) const {
-  switch (idx & 3) {
-    case 0:
-      return !flag(FZ);  // NZ
-    case 1:
-      return flag(FZ);  // Z
-    case 2:
-      return !flag(FC);  // NC
-    case 3:
-      return flag(FC);  // C
+// この 1 つを共有するので、条件分岐の実装は各命令では 1 行で済む。
+constexpr int COND_NZ = 0, COND_Z = 1, COND_NC = 2, COND_C = 3;
+
+bool Cpu::cc(int cond) const {
+  switch (cond & 3) {
+    case COND_NZ:
+      return !flag(FZ);
+    case COND_Z:
+      return flag(FZ);
+    case COND_NC:
+      return !flag(FC);
+    case COND_C:
+      return flag(FC);
   }
   return false;
 }
 
-// opcode の sss / ddd (3bit) から実レジスタへの対応表。6 番だけがレジスタで
-// はなく「HL の指すメモリ」で、その面倒をこの 2 関数に閉じ込めたおかげで、
+// opcode の sss / ddd (3bit) から実レジスタへの対応表。6 番だけが
+// レジスタではなく「HL の指すメモリ」で、その処理もこの 2 関数に入れたので、
 // cpu_table.cpp の LD r,r' と ALU r が範囲 if だけで書ける。
-uint8_t Cpu::read_r8(int i) {
-  switch (i & 7) {
-    case 0:
+constexpr int REG_B = 0, REG_C = 1, REG_D = 2, REG_E = 3;
+constexpr int REG_H = 4, REG_L = 5, REG_MEM_HL = 6, REG_A = 7;
+
+uint8_t Cpu::read_r8(int reg) {
+  switch (reg & 7) {
+    case REG_B:
       return b_;
-    case 1:
+    case REG_C:
       return c_;
-    case 2:
+    case REG_D:
       return d_;
-    case 3:
+    case REG_E:
       return e_;
-    case 4:
+    case REG_H:
       return h_;
-    case 5:
+    case REG_L:
       return l_;
-    case 6:
+    case REG_MEM_HL:
       return bus_.read8(hl());  // 6 番は (HL): メモリ間接
-    case 7:
+    case REG_A:
       return a_;
   }
   return 0;
 }
-void Cpu::write_r8(int i, uint8_t v) {
-  switch (i & 7) {
-    case 0:
-      b_ = v;
+void Cpu::write_r8(int reg, uint8_t value) {
+  switch (reg & 7) {
+    case REG_B:
+      b_ = value;
       break;
-    case 1:
-      c_ = v;
+    case REG_C:
+      c_ = value;
       break;
-    case 2:
-      d_ = v;
+    case REG_D:
+      d_ = value;
       break;
-    case 3:
-      e_ = v;
+    case REG_E:
+      e_ = value;
       break;
-    case 4:
-      h_ = v;
+    case REG_H:
+      h_ = value;
       break;
-    case 5:
-      l_ = v;
+    case REG_L:
+      l_ = value;
       break;
-    case 6:
-      bus_.write8(hl(), v);
+    case REG_MEM_HL:
+      bus_.write8(hl(), value);
       break;  // 6 番は (HL): メモリ間接
-    case 7:
-      a_ = v;
+    case REG_A:
+      a_ = value;
       break;
   }
 }
 
 // 8bit ALU (算術論理演算装置)。片方の入力は常に A で、結果も A へ戻る。
-// H (ハーフキャリー) は「下位 4bit で桁上り / 借りが出たか」で、
-// 一見謎の判定式は 6.1 の図をそのまま式にしたもの。cy はキャリー入力で、
+// H (ハーフキャリー) は「下位 4bit で桁上り / 借りが出たか」。carry は、
 // ADC/SBC のとき、しかも C が立っているときだけ 1 になる。
-void Cpu::alu_add(uint8_t v, bool with_carry) {
-  int cy = (with_carry && flag(FC)) ? 1 : 0;
-  int r = a_ + v + cy;
+void Cpu::alu_add(uint8_t value, bool with_carry) {
+  int carry = (with_carry && flag(FC)) ? 1 : 0;
+  int result = a_ + value + carry;
   bool h =
-      ((a_ & 0xF) + (v & 0xF) + cy) > 0xF;  // H: 下位 4bit からの繰り上がり
-  bool c = r > 0xFF;
-  a_ = uint8_t(r);
+      ((a_ & 0xF) + (value & 0xF) + carry) > 0xF;  // H: 下位 4bit の桁上がり
+  bool c = result > 0xFF;
+  a_ = uint8_t(result);
   set_flags(a_ == 0, false, h, c);
 }
-void Cpu::alu_sub(uint8_t v, bool with_carry, bool only_compare) {
-  int cy = (with_carry && flag(FC)) ? 1 : 0;
-  int r = int(a_) - int(v) - cy;
-  bool h = (int(a_ & 0xF) - int(v & 0xF) - cy) < 0;  // H: 下位 4bit の借り
-  bool c = r < 0;
-  uint8_t res = uint8_t(r & 0xFF);
-  set_flags(res == 0, true, h, c);
-  if (!only_compare) a_ = res;  // CP は結果を捨てる SUB
+void Cpu::alu_sub(uint8_t value, bool with_carry, bool only_compare) {
+  int carry = (with_carry && flag(FC)) ? 1 : 0;
+  int result = int(a_) - int(value) - carry;
+  bool h =
+      (int(a_ & 0xF) - int(value & 0xF) - carry) < 0;  // H: 下位 4bit の借り
+  bool c = result < 0;
+  uint8_t result8 = uint8_t(result & 0xFF);
+  set_flags(result8 == 0, true, h, c);
+  if (!only_compare) a_ = result8;  // CP は結果を捨てる SUB
 }
-void Cpu::alu_and(uint8_t v) {
-  a_ &= v;
+void Cpu::alu_and(uint8_t value) {
+  a_ &= value;
   set_flags(a_ == 0, false, true, false);
 }  // AND だけ H=1 (SM83 の仕様)
-void Cpu::alu_xor(uint8_t v) {
-  a_ ^= v;
+void Cpu::alu_xor(uint8_t value) {
+  a_ ^= value;
   set_flags(a_ == 0, false, false, false);
 }
-void Cpu::alu_or(uint8_t v) {
-  a_ |= v;
+void Cpu::alu_or(uint8_t value) {
+  a_ |= value;
   set_flags(a_ == 0, false, false, false);
 }
 
-// ここから先は「どのフラグを変えないか」が肝。INC/DEC は C を、ADD HL は Z を
+// ここから先は「どのフラグを変えないか」が重要。INC/DEC は C を、ADD HL は Z を
 // 保存する。4 つ一括の set_flags ではなく set_flag を並べているのはそのためで、
 // opcode 表の脚注で一番見落としやすい情報でもある。
-uint8_t Cpu::inc8(uint8_t v) {
-  uint8_t r = v + 1;
-  set_flag(FZ, r == 0);
+uint8_t Cpu::inc8(uint8_t value) {
+  uint8_t result = value + 1;
+  set_flag(FZ, result == 0);
   set_flag(FN, false);
-  set_flag(FH, (v & 0xF) + 1 > 0xF);  // C フラグは変えない (INC の仕様)
-  return r;
+  set_flag(FH, (value & 0xF) + 1 > 0xF);  // C フラグは変えない (INC の仕様)
+  return result;
 }
-uint8_t Cpu::dec8(uint8_t v) {
-  uint8_t r = v - 1;
-  set_flag(FZ, r == 0);
+uint8_t Cpu::dec8(uint8_t value) {
+  uint8_t result = value - 1;
+  set_flag(FZ, result == 0);
   set_flag(FN, true);
-  set_flag(FH, (v & 0xF) == 0);  // 下位 4bit が 0 なら借りが発生
-  return r;
+  set_flag(FH, (value & 0xF) == 0);  // 下位 4bit が 0 なら借りが発生
+  return result;
 }
-void Cpu::add_hl(uint16_t v) {
+void Cpu::add_hl(uint16_t value) {
   uint16_t cur = hl();  // ADD HL,rr: Z フラグは変えない
-  int r = cur + v;
-  bool h = ((cur & 0xFFF) + (v & 0xFFF)) > 0xFFF;
-  bool c = r > 0xFFFF;
-  set_hl(uint16_t(r));
+  int result = cur + value;
+  bool h = ((cur & 0xFFF) + (value & 0xFFF)) > 0xFFF;
+  bool c = result > 0xFFFF;
+  set_hl(uint16_t(result));
   set_flag(FN, false);
   set_flag(FH, h);
   set_flag(FC, c);
 }
 void Cpu::add_sp_r8() {
-  int8_t off = int8_t(fetch8());
+  int8_t offset = int8_t(fetch8());
   uint16_t sp = sp_;
-  int r = sp + off;
-  bool h = ((sp & 0xF) + (uint8_t(off) & 0xF)) >
-           0xF;  // H/C は下位バイトの符号なし加算で判定 (SM83 の癖)
-  bool c = ((sp & 0xFF) + (uint8_t(off) & 0xFF)) > 0xFF;
-  sp_ = uint16_t(r);
+  int result = sp + offset;
+  bool h = ((sp & 0xF) + (uint8_t(offset) & 0xF)) >
+           0xF;  // H/C は下位バイトの符号なし加算で判定 (SM83 の仕様)
+  bool c = ((sp & 0xFF) + (uint8_t(offset) & 0xFF)) > 0xFF;
+  sp_ = uint16_t(result);
   set_flags(false, false, h, c);
 }
 
-// CB 系の回転・シフト。違いは「はみ出したビットがどこへ行き、空いた側に何が
-// 入るか」だけで、7.1 の図がそのまま 1 つずつの関数に対応する。A 専用版
-// (RLCA など) と違い、こちらは結果が 0 なら Z を立てる。
-uint8_t Cpu::cb_rlc(uint8_t v) {
-  uint8_t r = uint8_t((v << 1) | (v >> 7));
-  set_flags(r == 0, false, false, (v & 0x80) != 0);
-  return r;
+// CB 系の回転・シフト。違いは「はみ出したビットをどこへ入れ、空いた側に何を
+// 入れるか」だけ。
+// A 専用版 (RLCA など) と違い、こちらは結果が 0 なら Z を立てる。
+uint8_t Cpu::cb_rlc(uint8_t value) {
+  uint8_t result = uint8_t((value << 1) | (value >> 7));
+  set_flags(result == 0, false, false, (value & 0x80) != 0);
+  return result;
 }
-uint8_t Cpu::cb_rrc(uint8_t v) {
-  uint8_t r = uint8_t((v >> 1) | (v << 7));
-  set_flags(r == 0, false, false, (v & 0x01) != 0);
-  return r;
+uint8_t Cpu::cb_rrc(uint8_t value) {
+  uint8_t result = uint8_t((value >> 1) | (value << 7));
+  set_flags(result == 0, false, false, (value & 0x01) != 0);
+  return result;
 }
-uint8_t Cpu::cb_rl(uint8_t v) {
-  uint8_t cy = flag(FC) ? 1 : 0;
-  uint8_t r = uint8_t((v << 1) | cy);
-  set_flags(r == 0, false, false, (v & 0x80) != 0);
-  return r;
+uint8_t Cpu::cb_rl(uint8_t value) {
+  uint8_t carry = flag(FC) ? 1 : 0;
+  uint8_t result = uint8_t((value << 1) | carry);
+  set_flags(result == 0, false, false, (value & 0x80) != 0);
+  return result;
 }
-uint8_t Cpu::cb_rr(uint8_t v) {
-  uint8_t cy = flag(FC) ? 0x80 : 0;
-  uint8_t r = uint8_t((v >> 1) | cy);
-  set_flags(r == 0, false, false, (v & 0x01) != 0);
-  return r;
+uint8_t Cpu::cb_rr(uint8_t value) {
+  uint8_t carry = flag(FC) ? 0x80 : 0;
+  uint8_t result = uint8_t((value >> 1) | carry);
+  set_flags(result == 0, false, false, (value & 0x01) != 0);
+  return result;
 }
-uint8_t Cpu::cb_sla(uint8_t v) {
-  uint8_t r = uint8_t(v << 1);
-  set_flags(r == 0, false, false, (v & 0x80) != 0);
-  return r;
+uint8_t Cpu::cb_sla(uint8_t value) {
+  uint8_t result = uint8_t(value << 1);
+  set_flags(result == 0, false, false, (value & 0x80) != 0);
+  return result;
 }
-uint8_t Cpu::cb_sra(uint8_t v) {
-  uint8_t r = uint8_t((v >> 1) | (v & 0x80));  // 算術右シフト: bit7 を保つ
-  set_flags(r == 0, false, false, (v & 0x01) != 0);
-  return r;
+uint8_t Cpu::cb_sra(uint8_t value) {
+  uint8_t result =
+      uint8_t((value >> 1) | (value & 0x80));  // 算術右シフト: bit7 を保つ
+  set_flags(result == 0, false, false, (value & 0x01) != 0);
+  return result;
 }
-uint8_t Cpu::cb_swap(uint8_t v) {
-  uint8_t r = uint8_t((v << 4) | (v >> 4));  // 上位/下位ニブルを交換
-  set_flags(r == 0, false, false, false);
-  return r;
+uint8_t Cpu::cb_swap(uint8_t value) {
+  uint8_t result =
+      uint8_t((value << 4) | (value >> 4));  // 上位/下位ニブルを交換
+  set_flags(result == 0, false, false, false);
+  return result;
 }
-uint8_t Cpu::cb_srl(uint8_t v) {
-  uint8_t r = v >> 1;
-  set_flags(r == 0, false, false, (v & 0x01) != 0);
-  return r;
+uint8_t Cpu::cb_srl(uint8_t value) {
+  uint8_t result = value >> 1;
+  set_flags(result == 0, false, false, (value & 0x01) != 0);
+  return result;
 }
-void Cpu::cb_bit(int b, uint8_t v) {
-  set_flag(FZ, (v & (1 << b)) == 0);  // BIT: 対象 bit が 0 なら Z=1
+void Cpu::cb_bit(int bit, uint8_t value) {
+  set_flag(FZ, (value & (1 << bit)) == 0);  // BIT: 対象 bit が 0 なら Z=1
   set_flag(FN, false);
   set_flag(FH, true);
 }
 
-// セーブステート用。CPU の状態はレジスタと 4 つの内部フラグだけなので、素朴な
-// 構造体へ丸ごと出し入れできる。第 19 章で System がこれをファイルへ書き出す。
+// CPU の状態はレジスタと 4 つの内部フラグだけなので、値を並べただけの構造体で
+// 出し入れできる。selftest が値を調べたり、好きな番地から実行を始めたりするのに
+// 使う。
 Cpu::State Cpu::save_state() const {
-  return {a_, f_,  b_,  c_,   d_,      e_,           h_,
-          l_, sp_, pc_, ime_, halted_, ime_pending_, halt_bug_};
+  return {a_, flags_, b_,  c_,   d_,      e_,           h_,
+          l_, sp_,    pc_, ime_, halted_, ime_pending_, halt_bug_};
 }
-void Cpu::load_state(const State& s) {
-  a_ = s.a;
-  f_ = s.f;
-  b_ = s.b;
-  c_ = s.c;
-  d_ = s.d;
-  e_ = s.e;
-  h_ = s.h;
-  l_ = s.l;
-  sp_ = s.sp;
-  pc_ = s.pc;
-  ime_ = s.ime;
-  halted_ = s.halted;
-  ime_pending_ = s.ime_pending;
-  halt_bug_ = s.halt_bug;
+void Cpu::load_state(const State& state) {
+  a_ = state.a;
+  flags_ = state.f;
+  b_ = state.b;
+  c_ = state.c;
+  d_ = state.d;
+  e_ = state.e;
+  h_ = state.h;
+  l_ = state.l;
+  sp_ = state.sp;
+  pc_ = state.pc;
+  ime_ = state.ime;
+  halted_ = state.halted;
+  ime_pending_ = state.ime_pending;
+  halt_bug_ = state.halt_bug;
 }
 
 int Cpu::service_interrupt() {
@@ -275,22 +283,25 @@ int Cpu::service_interrupt() {
   return 0;
 }
 
-// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの戻り値の
-// ぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の時間の
-// 基準になる。順番にも意味があり、割り込みの受付は命令の切れ目 = ここだけ。
+// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの
+// 戻り値のぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の
+// 時間の基準になる。順番にも意味があり、割り込みを受け付けるのは命令と命令の
+// 間だけ。
 int Cpu::step() {
-  if (ime_pending_) {
-    ime_pending_ = false;
-    ime_ = true;
-  }  // EI は 1 命令遅れて効く
-
-  int t = service_interrupt();
-  if (t) return t;
+  int cycles = service_interrupt();
+  if (cycles) return cycles;
 
   if (halted_) return 4;  // HALT 中は時間だけ進める
 
+  bool after_ei = ime_pending_;  // 直前の命令が EI だったか
   uint8_t op = fetch8();
-  return execute(op);
+  cycles = execute(op);
+  // EI は次の 1 命令が終わってから効く。その命令が DI なら予約は消えている
+  if (after_ei && ime_pending_) {
+    ime_pending_ = false;
+    ime_ = true;
+  }
+  return cycles;
 }
 
 }  // namespace gb

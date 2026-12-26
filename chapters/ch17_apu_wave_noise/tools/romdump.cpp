@@ -16,15 +16,15 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "load failed: %s\n", e.what());
     return 1;
   }
-  const auto& h = cart.header();
+  const auto& header = cart.header();
 
   // 並び順は MbcType の宣言順と一致させること (int にキャストして引くため)。
   static const char* mbc_name[] = {"None", "MBC1", "MBC2", "MBC3", "MBC5"};
-  std::printf("Title       : %s\n", h.title.c_str());
-  std::printf("MBC         : %s\n", mbc_name[int(h.mbc)]);
-  std::printf("ROM size    : %u KiB\n", h.rom_size / 1024);
-  std::printf("RAM size    : %u KiB\n", h.ram_size / 1024);
-  std::printf("Battery     : %s\n", h.has_battery ? "yes" : "no");
-  std::printf("RTC         : %s\n", h.has_rtc ? "yes" : "no");
+  std::printf("Title       : %s\n", header.title.c_str());
+  std::printf("MBC         : %s\n", mbc_name[int(header.mbc)]);
+  std::printf("ROM size    : %u KiB\n", header.rom_size / 1024);
+  std::printf("RAM size    : %u KiB\n", header.ram_size / 1024);
+  std::printf("Battery     : %s\n", header.has_battery ? "yes" : "no");
+  std::printf("RTC         : %s\n", header.has_rtc ? "yes" : "no");
   return 0;
 }

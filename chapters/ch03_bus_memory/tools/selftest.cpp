@@ -13,8 +13,8 @@ namespace {
 int g_total = 0;
 int g_fail = 0;
 
-// テストフレームワークは持ち込まず、PASS/FAIL を数えるだけの関数で済ませる。
-// 章が進むたびに main へ 1 行ずつ足していける軽さを優先している。
+// テストフレームワークは使わず、PASS/FAIL を数えるだけの関数で済ませる。
+// 章が進むたびに main へ 1 行ずつ足していける。
 void check(bool cond, const char* label) {
   ++g_total;
   if (cond) {

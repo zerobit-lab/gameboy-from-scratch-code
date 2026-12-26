@@ -1,5 +1,5 @@
-// tools/romtrace.cpp — 実 ROM を先頭から流し、1 命令ごとのレジスタを表示する
-// トレーサ（第 5 章）。Bus に Timer/PPU/APU を繋がないまま実 ROM を流すので、
+// tools/romtrace.cpp — 実 ROM を先頭から実行し、1 命令ごとのレジスタを表示する
+// トレーサ（第 5 章）。Bus に Timer/PPU/APU を繋がないまま実行するので、
 // 使えるのは Bus がそれらへ転送するようになる前の第 9 章まで。第 10 章で削除する。
 #include <cstdio>
 #include <exception>
@@ -25,9 +25,12 @@ int main(int argc, char** argv) {
   gb::Cpu cpu(bus);
   cpu.reset();
   for (int i = 0; i < 32510; ++i) {
-    auto s = cpu.save_state();
-    std::printf("%2d PC=%04X op=%02X A=%02X F=%02X BC=%02X%02X DE=%02X%02X HL=%02X%02X SP=%04X\n",
-                i, s.pc, bus.read8(s.pc), s.a, s.f, s.b, s.c, s.d, s.e, s.h, s.l, s.sp);
+    auto state = cpu.save_state();
+    std::printf(
+        "%2d PC=%04X op=%02X A=%02X F=%02X BC=%02X%02X DE=%02X%02X HL=%02X%02X "
+        "SP=%04X\n",
+        i, state.pc, bus.read8(state.pc), state.a, state.f, state.b, state.c,
+        state.d, state.e, state.h, state.l, state.sp);
     cpu.step();
   }
   return 0;

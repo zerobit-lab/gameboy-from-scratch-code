@@ -58,11 +58,11 @@ int main(int argc, char** argv) {
         running = false;
     }
 
-    // 1 フレームぶん回す
+    // 1 フレームぶん進める
     while (!ppu.frame_ready()) {
-      int t = cpu.step();
-      ppu.step(t);
-      timer.step(t);
+      int cycles = cpu.step();
+      ppu.step(cycles);
+      timer.step(cycles);
     }
 
     SDL_UpdateTexture(tex, nullptr, ppu.framebuffer(), W * 4);

@@ -14,8 +14,8 @@ namespace {
 int g_total = 0;
 int g_fail = 0;
 
-// テストフレームワークは持ち込まず、PASS/FAIL を数えるだけの関数で済ませる。
-// 章が進むたびに main へ 1 行ずつ足していける軽さを優先している。
+// テストフレームワークは使わず、PASS/FAIL を数えるだけの関数で済ませる。
+// 章が進むたびに main へ 1 行ずつ足していける。
 void check(bool cond, const char* label) {
   ++g_total;
   if (cond) {
@@ -54,15 +54,17 @@ int main() {
   gb::Cpu cpu(bus);
   cpu.reset();
   {
-    auto s = cpu.save_state();
-    check(s.pc == 0x0100, "ch4: reset() 直後の PC が $0100");
-    check(s.a == 0x01 && s.f == 0xB0, "ch4: reset() 直後の AF が起動直後値");
-    check(s.sp == 0xFFFE, "ch4: reset() 直後の SP が $FFFE");
+    auto state = cpu.save_state();
+    check(state.pc == 0x0100, "ch4: reset() 直後の PC が $0100");
+    check(state.a == 0x01 && state.f == 0xB0,
+          "ch4: reset() 直後の AF が起動直後値");
+    check(state.sp == 0xFFFE, "ch4: reset() 直後の SP が $FFFE");
   }
   cpu.step();
   {
-    auto s = cpu.save_state();
-    check(s.pc == 0x0101, "ch4: NOP を1回 step() すると PC が $0101 に進む");
+    auto state = cpu.save_state();
+    check(state.pc == 0x0101,
+          "ch4: NOP を1回 step() すると PC が $0101 に進む");
   }
 
   std::printf("\n%s (%d/%d PASS)\n", g_fail == 0 ? "ALL PASS" : "FAILED",

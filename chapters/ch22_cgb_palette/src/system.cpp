@@ -6,9 +6,9 @@
 
 namespace gb {
 
-// メンバは「宣言した順」に構築される。bus_ は cart_ を、cpu_ は bus_ を参照
-// するので、ヘッダのメンバの並び順そのものが依存関係の順番になっている。
-// 並べ替えると初期化されていない参照を掴む——ヘッダを触るときの注意点。
+// メンバは「宣言した順」に構築される。bus_ は cart_ を、cpu_ は bus_ を
+// 参照するので、ヘッダのメンバの並び順そのものが依存関係の順番になっている。
+// 並べ替えると、まだ作られていない部品への参照を渡してしまうので注意。
 System::System(Cartridge cart)
     : cart_(std::move(cart)),
       bus_(cart_),
@@ -30,36 +30,36 @@ System::System(Cartridge cart)
 // CPU の戻り値だけで、他のチップはその値のぶんだけ進む。
 void System::run_one_frame() {
   while (true) {
-    int t = cpu_.step();
-    // CGB ダブルスピード時は CPU/Timer が倍速。PPU/APU は実時間で進むので、
+    int cycles = cpu_.step();
+    // CGB の倍速モードでは CPU/Timer が 2 倍速。PPU/APU は実時間で進むので、
     // 2 T-cycle を 1 dot に換算して渡す。
-    int pt = cpu_.double_speed() ? t / 2 : t;
-    ppu_.step(pt);
-    apu_.step(pt);
-    timer_.step(t);
+    int ppu_cycles = cpu_.double_speed() ? cycles / 2 : cycles;
+    ppu_.step(ppu_cycles);
+    apu_.step(ppu_cycles);
+    timer_.step(cycles);
     if (ppu_.frame_ready()) break;
   }
 }
 
-// 電池付きカートリッジのセーブデータ。カートに載った RAM の中身をそのまま
-// .sav ファイルへ落とし、起動時に戻すだけ。実機で電池が切れると消えたのは、
-// この RAM を電池で保持していたから。
-void System::load_battery(const std::string& path) {
+// 電池付きカートリッジのセーブデータ。カートに載った RAM の
+// 中身をそのまま .sav ファイルへ書き出し、起動時に戻すだけ。実機で電池が
+// 切れると消えたのは、この RAM を電池で保持していたから。
+void System::load_sram(const std::string& path) {
   if (!cart_.header().has_battery) return;
-  std::ifstream f(path, std::ios::binary);
-  if (!f) return;
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return;
   auto& ram = cart_.mbc().ram();
   if (!ram.empty())
-    f.read(reinterpret_cast<char*>(ram.data()), std::streamsize(ram.size()));
+    file.read(reinterpret_cast<char*>(ram.data()), std::streamsize(ram.size()));
 }
 
-void System::save_battery(const std::string& path) const {
+void System::save_sram(const std::string& path) const {
   if (!cart_.header().has_battery) return;
   const auto& ram = cart_.mbc().ram();
   if (ram.empty()) return;
-  std::ofstream f(path, std::ios::binary);
-  f.write(reinterpret_cast<const char*>(ram.data()),
-          std::streamsize(ram.size()));
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char*>(ram.data()),
+             std::streamsize(ram.size()));
 }
 
 }  // namespace gb

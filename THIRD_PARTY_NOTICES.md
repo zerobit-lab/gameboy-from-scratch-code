@@ -1,8 +1,12 @@
 # Third-party notices
 
-## dmg-acid2
+## dmg-acid2 / cgb-acid2
 
-`chapters/ch13_*` 以降の `tests/data/dmg-acid2-ref.bin` は、[dmg-acid2](https://github.com/mattcurrie/dmg-acid2) の参照画像を 1 ピクセル 1 バイトの色番号に変換したデータです。dmg-acid2 は次のライセンスで配布されています。
+`chapters/ch13_*` 以降の `tests/data/dmg-acid2-ref.bin` は、[dmg-acid2](https://github.com/mattcurrie/dmg-acid2) の参照画像を 1 ピクセル 1 バイトの色番号に変換したデータです。
+
+`chapters/ch23_cgb_dma/tests/data/cgb-acid2-ref.bin` は、[cgb-acid2](https://github.com/mattcurrie/cgb-acid2) の参照画像を、1 ピクセルにつき R、G、B の 3 バイトで並べたデータです。
+
+どちらも同じ著作権表示と、次のライセンスで配布されています。
 
 ```
 MIT License

@@ -62,11 +62,11 @@ target_link_libraries(romdump PRIVATE gb_core)
 add_executable(selftest tools/selftest.cpp)
 target_link_libraries(selftest PRIVATE gb_core)
 
-# ロード命令の動きを1命令ずつ眺めるトレーサ（第 5 章）
+# ロード命令の動きを1命令ずつ表示するトレーサ（第 5 章）
 add_executable(ldtrace tools/ldtrace.cpp)
 target_link_libraries(ldtrace PRIVATE gb_core)
 
-# 実 ROM を先頭から流すトレーサ（第 5〜9 章。第 10 章で削除）
+# 実 ROM を先頭から実行するトレーサ（第 5〜9 章。第 10 章で削除）
 add_executable(romtrace tools/romtrace.cpp)
 target_link_libraries(romtrace PRIVATE gb_core)
 

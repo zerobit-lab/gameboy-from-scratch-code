@@ -16,22 +16,22 @@ class Cpu {
 
   void request_interrupt(int bit);
 
-  // セーブステート用。CPU の状態はこの構造体がすべてで、ここに無いものは復元
-  // しなくてよい (第 19 章の System がこれをファイルへ書き出す)。
+  // CPU の状態の出し入れ。CPU の状態はこの構造体がすべてで、ここに無いものは
+  // 復元しなくてよい。selftest とトレーサが使う。
   struct State {
     uint8_t a, f, b, c, d, e, h, l;
     uint16_t sp, pc;
     bool ime, halted, ime_pending, halt_bug;
   };
   State save_state() const;
-  void load_state(const State& s);
+  void load_state(const State& state);
 
  private:
   Bus& bus_;
 
-  // レジスタ実体。SM83 は 8bit レジスタを 2 本ずつ組にして 16bit としても使う
+  // レジスタ実体。SM83 は 8bit レジスタを 2 個ずつ組にして 16bit としても使う
   // ので、実体は 8bit で持ち、bc()/de()/hl()/af() で組にして読み書きする。
-  uint8_t a_ = 0, f_ = 0, b_ = 0, c_ = 0, d_ = 0, e_ = 0, h_ = 0, l_ = 0;
+  uint8_t a_ = 0, flags_ = 0, b_ = 0, c_ = 0, d_ = 0, e_ = 0, h_ = 0, l_ = 0;
   uint16_t sp_ = 0, pc_ = 0;
   bool ime_ = false, halted_ = false;
   // EI は 1 命令遅れて効き、HALT には実機バグがある。その 2 つを再現するため
@@ -43,10 +43,12 @@ class Cpu {
   // H=下位 4bit からの繰り上がり、C=8bit からの繰り上がり。F の下位 4bit は
   // 物理的に存在せず、常に 0 として読める。
   enum FlagBit : uint8_t { FZ = 0x80, FN = 0x40, FH = 0x20, FC = 0x10 };
-  bool flag(uint8_t m) const { return (f_ & m) != 0; }
-  void set_flag(uint8_t m, bool v) { f_ = uint8_t(v ? (f_ | m) : (f_ & ~m)); }
+  bool flag(uint8_t flag_bit) const { return (flags_ & flag_bit) != 0; }
+  void set_flag(uint8_t flag_bit, bool on) {
+    flags_ = uint8_t(on ? (flags_ | flag_bit) : (flags_ & ~flag_bit));
+  }
   void set_flags(bool z, bool n, bool h, bool c) {
-    f_ = uint8_t((z ? FZ : 0) | (n ? FN : 0) | (h ? FH : 0) | (c ? FC : 0));
+    flags_ = uint8_t((z ? FZ : 0) | (n ? FN : 0) | (h ? FH : 0) | (c ? FC : 0));
   }
 
   // レジスタペアは名前の先の文字が上位バイト (BC なら B が上位)。メモリ上の
@@ -54,22 +56,22 @@ class Cpu {
   uint16_t bc() const { return uint16_t(b_) << 8 | c_; }
   uint16_t de() const { return uint16_t(d_) << 8 | e_; }
   uint16_t hl() const { return uint16_t(h_) << 8 | l_; }
-  uint16_t af() const { return uint16_t(a_) << 8 | f_; }
-  void set_bc(uint16_t v) {
-    b_ = uint8_t(v >> 8);
-    c_ = uint8_t(v);
+  uint16_t af() const { return uint16_t(a_) << 8 | flags_; }
+  void set_bc(uint16_t value) {
+    b_ = uint8_t(value >> 8);
+    c_ = uint8_t(value);
   }
-  void set_de(uint16_t v) {
-    d_ = uint8_t(v >> 8);
-    e_ = uint8_t(v);
+  void set_de(uint16_t value) {
+    d_ = uint8_t(value >> 8);
+    e_ = uint8_t(value);
   }
-  void set_hl(uint16_t v) {
-    h_ = uint8_t(v >> 8);
-    l_ = uint8_t(v);
+  void set_hl(uint16_t value) {
+    h_ = uint8_t(value >> 8);
+    l_ = uint8_t(value);
   }
-  void set_af(uint16_t v) {
-    a_ = uint8_t(v >> 8);
-    f_ = uint8_t(v) & 0xF0;  // POP AF で何が来ても下位 4bit は 0 に落とす
+  void set_af(uint16_t value) {
+    a_ = uint8_t(value >> 8);
+    flags_ = uint8_t(value) & 0xF0;  // POP AF で何が来ても下位 4bit は 0 にする
   }
 
   uint8_t fetch8();  // PC の指すバイトを読んで PC を 1 進める

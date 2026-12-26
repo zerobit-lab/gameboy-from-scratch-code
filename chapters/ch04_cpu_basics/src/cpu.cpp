@@ -9,7 +9,7 @@ namespace gb {
 // (DMG なら 0x01、CGB なら 0x11) で本体を見分ける ROM もある。
 void Cpu::reset() {
   a_ = 0x01;
-  f_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
+  flags_ = 0xB0;  // DMG ブート ROM 終了直後の値 (Pan Docs)
   b_ = 0x00;
   c_ = 0x13;
   d_ = 0x00;
@@ -24,17 +24,17 @@ void Cpu::reset() {
   halt_bug_ = false;
 }
 
-// CPU がオペコードやオペランドを 1 バイト読む唯一の入口。読んだら PC を
-// 1 進める——のが普通だが、halt バグのときだけ 1 回進めない (第 9 章)。
+// CPU がオペコードやオペランドを 1 バイト読むときに必ず使う関数。普通は読んだら
+// PC を 1 進めるが、halt バグのときだけ 1 回進めない (第 9 章)。
 uint8_t Cpu::fetch8() {
-  uint8_t v = bus_.read8(pc_);
+  uint8_t value = bus_.read8(pc_);
   if (halt_bug_) {
     halt_bug_ = false;
   }  // halt バグ: PC を進めない
   else {
     ++pc_;
   }
-  return v;
+  return value;
 }
 uint16_t Cpu::fetch16() {
   uint16_t lo = fetch8();  // リトルエンディアン: 下位が先
@@ -42,27 +42,28 @@ uint16_t Cpu::fetch16() {
   return uint16_t(hi << 8 | lo);
 }
 
-// セーブステート用。CPU の状態はレジスタと 4 つの内部フラグだけなので、素朴な
-// 構造体へ丸ごと出し入れできる。第 19 章で System がこれをファイルへ書き出す。
+// CPU の状態はレジスタと 4 つの内部フラグだけなので、値を並べただけの構造体で
+// 出し入れできる。selftest が値を調べたり、好きな番地から実行を始めたりするのに
+// 使う。
 Cpu::State Cpu::save_state() const {
-  return {a_, f_,  b_,  c_,   d_,      e_,           h_,
-          l_, sp_, pc_, ime_, halted_, ime_pending_, halt_bug_};
+  return {a_, flags_, b_,  c_,   d_,      e_,           h_,
+          l_, sp_,    pc_, ime_, halted_, ime_pending_, halt_bug_};
 }
-void Cpu::load_state(const State& s) {
-  a_ = s.a;
-  f_ = s.f;
-  b_ = s.b;
-  c_ = s.c;
-  d_ = s.d;
-  e_ = s.e;
-  h_ = s.h;
-  l_ = s.l;
-  sp_ = s.sp;
-  pc_ = s.pc;
-  ime_ = s.ime;
-  halted_ = s.halted;
-  ime_pending_ = s.ime_pending;
-  halt_bug_ = s.halt_bug;
+void Cpu::load_state(const State& state) {
+  a_ = state.a;
+  flags_ = state.f;
+  b_ = state.b;
+  c_ = state.c;
+  d_ = state.d;
+  e_ = state.e;
+  h_ = state.h;
+  l_ = state.l;
+  sp_ = state.sp;
+  pc_ = state.pc;
+  ime_ = state.ime;
+  halted_ = state.halted;
+  ime_pending_ = state.ime_pending;
+  halt_bug_ = state.halt_bug;
 }
 
 int Cpu::service_interrupt() {
@@ -70,22 +71,25 @@ int Cpu::service_interrupt() {
   return 0;
 }
 
-// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの戻り値の
-// ぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の時間の
-// 基準になる。順番にも意味があり、割り込みの受付は命令の切れ目 = ここだけ。
+// 1 命令ぶん進めて、消費した T-cycle を返す。上位のメインループはこの
+// 戻り値のぶんだけ PPU・APU・タイマを進めるので、この関数がエミュレータ全体の
+// 時間の基準になる。順番にも意味があり、割り込みを受け付けるのは命令と命令の
+// 間だけ。
 int Cpu::step() {
-  if (ime_pending_) {
-    ime_pending_ = false;
-    ime_ = true;
-  }  // EI は 1 命令遅れて効く
-
-  int t = service_interrupt();
-  if (t) return t;
+  int cycles = service_interrupt();
+  if (cycles) return cycles;
 
   if (halted_) return 4;  // HALT 中は時間だけ進める
 
+  bool after_ei = ime_pending_;  // 直前の命令が EI だったか
   uint8_t op = fetch8();
-  return execute(op);
+  cycles = execute(op);
+  // EI は次の 1 命令が終わってから効く。その命令が DI なら予約は消えている
+  if (after_ei && ime_pending_) {
+    ime_pending_ = false;
+    ime_ = true;
+  }
+  return cycles;
 }
 
 }  // namespace gb

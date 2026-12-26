@@ -1,4 +1,4 @@
-// tools/ldtrace.cpp — ロード命令の動きを1命令ずつ眺めるトレーサ（第 5 章）
+// tools/ldtrace.cpp — ロード命令の動きを1命令ずつ表示するトレーサ（第 5 章）
 // 外部 ROM ファイルは不要（Cartridge::from_bytes で合成 ROM を使う）。
 // 合成 ROM の $0100 にロード命令だけを並べ、実行直前のレジスタを毎行出力する。
 #include <algorithm>
@@ -27,7 +27,7 @@ const uint8_t kProgram[] = {
 };
 const int kSteps = 10;  // 上のプログラムの命令数
 
-// 32KiB・ROM ONLY の合成 ROM に kProgram を載せる。
+// 32KiB・ROM ONLY の合成 ROM に kProgram を入れる。
 std::vector<uint8_t> make_demo_rom() {
   std::vector<uint8_t> rom(0x8000, 0x00);
   rom[0x0147] = 0x00;  // カートリッジ種別: ROM ONLY
@@ -47,9 +47,10 @@ int main() {
 
   // 各行は「その PC の命令を実行する直前」のレジスタ。
   for (int i = 0; i < kSteps; ++i) {
-    auto s = cpu.save_state();
+    auto state = cpu.save_state();
     std::printf("PC=%04X A=%02X BC=%02X%02X DE=%02X%02X HL=%02X%02X SP=%04X\n",
-                s.pc, s.a, s.b, s.c, s.d, s.e, s.h, s.l, s.sp);
+                state.pc, state.a, state.b, state.c, state.d, state.e, state.h,
+                state.l, state.sp);
     cpu.step();
   }
   // レジスタだけでなくメモリ側にも結果が残っていることを確認する。
